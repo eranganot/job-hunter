@@ -5,7 +5,7 @@
 playwright==1.65.2
 
 # Email sending via Resend
-resend==2.55.0
+resend==2.55.1
 
 # Anti-bot stealth patches for Playwright
 playwright-stealth==1.0.6
@@ -33,7 +33,7 @@ psycopg[binary,pool]==3.3.9
 # Error reporting. Optional at runtime - errors.py imports it lazily and
 # no-ops when JH_SENTRY_DSN is unset, so a failed install loses reporting,
 # not serving.
-sentry-sdk==2.75.0
+sentry-sdk==2.77.0
 
 # Reading the CV's text (app._extract_cv_text): the applicant's name and phone
 # for application forms, and the CV optimizer. Missing until 2026-11-07, so
