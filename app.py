@@ -4256,6 +4256,12 @@ def run_job_apply(user_id: int) -> int:
                     (user_id, apply_engine.MAX_APPLY_ATTEMPTS, datetime.now().isoformat())
                 ).fetchall()
 
+                # B1 (2026-11-29): never the jobs the extension holds - one job, one sender.
+                import device as _dev_hold
+                _held = _dev_hold.in_batch(user_id)
+                if _held:
+                    jobs = [j for j in jobs if j["id"] not in _held]
+
                 # Cap jobs to daily remaining quota (non-admin only)
                 if _remaining is not None:
                     jobs = jobs[:_remaining]
@@ -4400,6 +4406,16 @@ def run_job_apply(user_id: int) -> int:
                 else:
                     _headline = f"📊 {count} job(s) processed\n"
                 notif_lines = [f"🚀 Apply Run Complete — {today_str}", _headline]
+                # The headline counts the server engine's sends only; what the owner sent
+                # from his own browser today is said apart, never added to "auto-submitted".
+                try:
+                    import device as _dev_sum
+                    _ext_sent = _dev_sum.sent_today(user_id)
+                except Exception as exc:  # noqa: BLE001 - the summary goes out without that line
+                    _log.get("device").warning("extension sends for the summary: %s", exc)
+                    _ext_sent = []
+                if _ext_sent:
+                    notif_lines.append(f"🧩 {len(_ext_sent)} sent today from your browser with the extension")
                 if confirmed_list:
                     notif_lines.append(f"✅ {len(confirmed_list)} Confirmed:")
                     for j in confirmed_list[:5]:
@@ -4413,6 +4429,15 @@ def run_job_apply(user_id: int) -> int:
                     if len(submitted_list) > 5:
                         notif_lines.append(f"  … +{len(submitted_list)-5} more")
                 if manual_list:
+                    try:
+                        import device as _dev_sys
+                        import apply_engine as _ae_sys
+                        _one_click = [j for j in manual_list if _ae_sys.ats_name(j.get("url") or "") in _dev_sys.LINK_SYSTEMS]
+                    except Exception as exc:  # noqa: BLE001 - the summary goes out without that line
+                        _log.get("device").warning("one-click count for the summary: %s", exc)
+                        _one_click = []
+                    if _one_click:
+                        notif_lines.append(f"\n🧩 {len(_one_click)} of them one click with the extension (Queue → Apply all with the extension)")
                     notif_lines.append(f"\n👤 {len(manual_list)} Need Manual Apply:")
                     for j in manual_list[:5]:
                         notif_lines.append(f"  • {j['title']} @ {j['company']}")
@@ -8977,7 +9002,9 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             busy = ("applying", "awaiting_code", "confirmed", "submitted")
-            ok = {r["id"] for r in rows if (r["apply_status"] or "") not in busy}
+            import device as _dev_hold
+            _held = _dev_hold.in_batch(user["id"])       # the extension has them: one job, one sender
+            ok = {r["id"] for r in rows if (r["apply_status"] or "") not in busy and r["id"] not in _held}
             picked = [i for i in ids if i in ok]          # the order the user sees
             if picked:
                 _apply_selected_bg(user["id"], picked)

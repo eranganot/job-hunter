@@ -526,3 +526,35 @@ def queue_status(user_id: int) -> dict:
     return {"queued": sum(1 for r in rows if r["state"] == "queued"),
             "claimed": [r["job_id"] for r in rows if r["state"] == "claimed"],
             "done": {str(r["job_id"]): r["outcome"] for r in rows if r["state"] == "done"}}
+
+
+def in_batch(user_id: int) -> set:
+    """Jobs the extension holds right now (queued or open in a tab). The server
+    engine leaves them alone: two senders on one job would send it twice."""
+    conn = database.get_db()
+    try:
+        return {r["job_id"] for r in conn.execute(
+            "SELECT job_id FROM device_queue WHERE user_id=? AND state IN ('queued','claimed')", (user_id,)).fetchall()}
+    except Exception as exc:  # noqa: BLE001 - no table yet (an old database): nothing is held
+        import logging
+        logging.getLogger("device").warning("in_batch for user %s: %s", user_id, exc)
+        return set()
+    finally:
+        conn.close()
+
+
+def sent_today(user_id: int) -> list:
+    """Applications the extension sent today (confirmed by the site), for the
+    owner's summaries - the engine's "auto-submitted" never counted them."""
+    since = datetime.now(timezone.utc).strftime("%Y-%m-%d") + " 00:00:00"
+    conn = database.get_db()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT a.job_id, j.title, j.company FROM device_attempts a JOIN jobs j ON j.id=a.job_id "
+            "WHERE a.user_id=? AND a.outcome='sent' AND a.created_at >= ? ORDER BY a.id", (user_id, since)).fetchall()]
+    except Exception as exc:  # noqa: BLE001
+        import logging
+        logging.getLogger("device").warning("sent_today for user %s: %s", user_id, exc)
+        return []
+    finally:
+        conn.close()
