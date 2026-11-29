@@ -203,12 +203,16 @@ def record(user_id: int, data: dict) -> dict:
         if not job:
             return {"ok": False, "error": "job not found"}
         import apply_engine as ae
+        # The extension's own verdict on its fill (B1 trial, 2026-11-29).
+        v = data.get("verdict") if isinstance(data.get("verdict"), dict) else None
+        v_sure = (1 if v.get("sure") else 0) if v else None
+        v_reasons = json.dumps([str(x)[:160] for x in (v.get("reasons") or [])][:12]) if v else None
         conn.execute(
             "INSERT INTO device_attempts (user_id, job_id, system, device, pressed_by, outcome, site_status, "
-            "detail, url, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "detail, url, created_at, verdict_sure, verdict_reasons) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (user_id, job_id, ae.ats_name(job["url"] or ""), str(data.get("device") or "")[:40], pressed,
              outcome, str(data.get("site_status") or "")[:40], str(data.get("detail") or "")[:500],
-             str(data.get("url") or "")[:500], _now()))
+             str(data.get("url") or "")[:500], _now(), v_sure, v_reasons))
         # Its turn in an Apply all batch is over, whatever the outcome (B1.1).
         conn.execute("UPDATE device_queue SET state='done', outcome=?, claim_until=NULL, updated_at=? "
                      "WHERE user_id=? AND job_id=?", (outcome, _now(), user_id, job_id))
@@ -556,5 +560,49 @@ def sent_today(user_id: int) -> list:
         import logging
         logging.getLogger("device").warning("sent_today for user %s: %s", user_id, exc)
         return []
+    finally:
+        conn.close()
+
+
+# ── B1 trial marks (2026-11-29) ──────────────────────────────────────────────
+# Gate B (confident mode) is decided on this record: every application the
+# extension filled, its own verdict, and the owner's mark of how it filled it.
+
+MARKS = ("right", "wrong")
+
+
+def trial(user_id: int) -> dict:
+    conn = database.get_db()
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT a.id, a.job_id, a.system, a.outcome, a.pressed_by, a.created_at, a.verdict_sure, a.verdict_reasons, "
+            "a.mark, a.mark_note, j.title, j.company FROM device_attempts a LEFT JOIN jobs j ON j.id=a.job_id "
+            "WHERE a.user_id=? AND a.verdict_sure IS NOT NULL ORDER BY a.id DESC LIMIT 300", (user_id,)).fetchall()]
+    finally:
+        conn.close()
+    for r in rows:
+        try:
+            r["verdict_reasons"] = json.loads(r["verdict_reasons"] or "[]")
+        except (TypeError, ValueError):
+            r["verdict_reasons"] = []
+    marked = [r for r in rows if r["mark"]]
+    sure = [r for r in marked if r["verdict_sure"]]
+    return {"items": rows,
+            "summary": {"filled": len(rows), "marked": len(marked),
+                        "sure_marked": len(sure), "sure_wrong": sum(1 for r in sure if r["mark"] == "wrong"),
+                        "unsure_marked": len(marked) - len(sure),
+                        "wrong": sum(1 for r in marked if r["mark"] == "wrong"),
+                        "systems": sorted({r["system"] for r in rows if r["system"]})}}
+
+
+def set_mark(user_id: int, attempt_id: int, mark: str, note: str = "") -> bool:
+    if mark not in MARKS:
+        return False
+    conn = database.get_db()
+    try:
+        n = conn.execute("UPDATE device_attempts SET mark=?, mark_note=?, marked_at=? WHERE id=? AND user_id=?",
+                         (mark, (note or "")[:500], _now(), attempt_id, user_id)).rowcount
+        conn.commit()
+        return n > 0
     finally:
         conn.close()

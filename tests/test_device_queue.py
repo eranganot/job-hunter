@@ -93,3 +93,26 @@ def test_the_server_engine_leaves_the_extensions_jobs_alone(stack, users, monkey
     # What the extension sent today is listed for the summaries, apart from the engine's sends.
     assert dev.record(uid, {"job_id": free, "outcome": "sent", "pressed_by": "user"})["ok"]
     assert [s["job_id"] for s in dev.sent_today(uid)][-1] == free
+
+
+def test_trial_marks_record_the_verdict_and_the_owners_mark(stack, users):
+    """B1 trial (2026-11-29): Gate B is decided on the extension's verdict per
+    application and the owner's Right/Wrong mark."""
+    import json
+    import device as dev
+    db = stack["db"]; uid = _user_id(db, "admin@example.test")
+    j1 = _job(db, uid, "https://jobs.lever.co/trial/a", company="Trial One", title="PM T1")
+    j2 = _job(db, uid, "https://www.comeet.com/jobs/trial/b", company="Trial Two", title="PM T2")
+    assert dev.record(uid, {"job_id": j1, "outcome": "sent", "verdict": {"sure": True, "reasons": []}})["ok"]
+    assert dev.record(uid, {"job_id": j2, "outcome": "sent", "verdict": {"sure": False, "reasons": ["not sure: Salary"]}})["ok"]
+    st, _h, body = users["admin"].get("/api/device/trial")
+    items = {i["job_id"]: i for i in json.loads(body)["items"]}
+    assert st == 200 and items[j1]["verdict_sure"] == 1 and items[j2]["verdict_reasons"] == ["not sure: Salary"]
+    st, _h, body = users["admin"].post_json("/api/device/trial/%d" % items[j1]["id"], {"mark": "wrong", "note": "B2C was No"})
+    assert st == 200, body
+    assert users["admin"].post_json("/api/device/trial/%d" % items[j2]["id"], {"mark": "maybe"})[0] == 400
+    s = json.loads(users["admin"].get("/api/device/trial")[2])["summary"]
+    assert s["sure_marked"] >= 1 and s["sure_wrong"] >= 1 and s["wrong"] >= 1
+    # Only the accounts allowed the extension, and only their own attempts.
+    assert users["a"].get("/api/device/trial")[0] == 403
+    assert users["a"].post_json("/api/device/trial/%d" % items[j2]["id"], {"mark": "right"})[0] == 403

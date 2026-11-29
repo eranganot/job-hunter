@@ -1406,6 +1406,18 @@ def m0054_device_queue(conn):
     conn.commit()
 
 
+def m0055_trial_marks(conn):
+    """B1 trial (2026-11-29): for every application the extension filled, its own
+    verdict ("would have sent" when every check passed, else the reasons) and the
+    owner's mark (right = nothing to fix, wrong = he fixed something) - the record
+    Gate B is decided on. Idempotent."""
+    for name, typ in (("verdict_sure", "INTEGER"), ("verdict_reasons", "TEXT"), ("mark", "TEXT"),
+                      ("mark_note", "TEXT"), ("marked_at", "TEXT")):
+        if not _has_column(conn, "device_attempts", name):
+            conn.execute("ALTER TABLE device_attempts ADD COLUMN %s %s" % (name, typ))
+    conn.commit()
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1461,6 +1473,7 @@ MIGRATIONS = [
     (52, "signup_waitlist",             m0052_signup_waitlist),
     (53, "pick_links",                  m0053_pick_links),
     (54, "device_queue",                m0054_device_queue),
+    (55, "trial_marks",                 m0055_trial_marks),
 ]
 
 

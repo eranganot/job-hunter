@@ -6577,6 +6577,17 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_data)
             return
+        if path == "/api/device/trial":
+            # B1 trial (2026-11-29): the owner marks how the extension filled each application.
+            user = self.require_auth()
+            if not user:
+                return
+            import device as _dev
+            if not _dev.allowed(user):
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            self.send_json(_dev.trial(user["id"]))
+            return
         if path == "/api/device/code":
             # B1.0: a pairing code for any account allowed a device (device.allowed).
             user = self.require_auth()
@@ -7737,6 +7748,21 @@ class Handler(BaseHTTPRequestHandler):
         # cross-site POST. This is the second lock: it costs one header read and
         # does not depend on cookie-policy behaviour staying as it is today.
         if self.reject_cross_site():
+            return
+
+        _mtr = re.match(r"^/api/device/trial/(\d+)$", path)
+        if _mtr:
+            # B1 trial (2026-11-29): right = the extension filled it with nothing to fix.
+            user = self.require_auth()
+            if not user:
+                return
+            import device as _dev
+            if not _dev.allowed(user):
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            _b = self.read_json() or {}
+            ok = _dev.set_mark(user["id"], int(_mtr.group(1)), str(_b.get("mark") or ""), str(_b.get("note") or ""))
+            self.send_json({"ok": ok}, 200 if ok else 400)
             return
 
         # ── Login ──
