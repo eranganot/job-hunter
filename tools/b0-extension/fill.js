@@ -66,8 +66,13 @@
   }
 
   // Fill what the prepared answers cover. Returns {filled, missing: [labels not found]}.
-  function fill(prepared) {
-    const want = new Map((prepared || []).map(p => [norm(p.label), String(p.value)]));
+  // basicsOnly: the old server engine's sheet is trusted for contact fields only.
+  // Its question answers and its note were written before the answer rules and
+  // the note checks (Nagish, 2026-11-29: "1-3 Years", a "highly motivated" note):
+  // questions go to the current answerer instead.
+  function fill(prepared, opts) {
+    const only = (opts || {}).basicsOnly ? (prepared || []).filter(p => BASIC_LABEL.test(norm(p.label))) : (prepared || []);
+    const want = new Map(only.map(p => [norm(p.label), String(p.value)]));
     const used = new Set();
     let filled = 0;
     const seen = new Set();
@@ -324,22 +329,29 @@
   let unlabeledGroups = 0;
   const openRadioGroups = () => ariaRadioGroups().filter(g => !g.items.some(i => i.getAttribute('aria-checked') === 'true') && !g.items[0].dataset.jhAsked).length;
   let qSeq = 0;
-  async function questions() {
+  // all: also the questions that already hold an answer - on the first look the
+  // page may come pre-filled (Nagish, 2026-11-29: two Yes/No questions already on
+  // "No" and two texts already written, so nothing was asked and every wrong answer
+  // stayed). Later steps skip filled fields: that may be Eran's own typing.
+  async function questions(opts) {
+    const all = !!(opts || {}).all;
     const out = [], radios = new Map();
+    const notes = new Set(noteFields());
     for (const el of fields()) {
       if (el.dataset.jhAsked) continue;
+      if (notes.has(el)) { el.dataset.jhAsked = '1'; continue; }   // the note is the cover letter's, never a question
       const t = (el.type || '').toLowerCase();
       if (t === 'file' || !vis(el) && el.tagName !== 'SELECT' && !shownChoice(el)) continue;
       const label = questionLabel(el);
       if (!label || BASIC_LABEL.test(norm(label))) { el.dataset.jhAsked = '1'; continue; }
       if (t === 'radio') {
         const g = el.name || label;
-        const lab = clean(((el.getRootNode() || document).querySelector('label[for="' + CSS.escape(el.id || '-') + '"]') || {}).textContent || el.value);
+        const lab = clean(((el.getRootNode() || document).querySelector('label[for="' + CSS.escape(el.id || '-') + '"]') || el.closest('label') || {}).textContent || el.value);
         if (!radios.has(g)) radios.set(g, {els: [], options: [], label: radioQuestion(el) || label});
         radios.get(g).els.push(el); radios.get(g).options.push(lab);
         continue;
       }
-      if (t === 'checkbox' ? el.checked : clean(el.value)) continue;
+      if (!all && (t === 'checkbox' ? el.checked : clean(el.value))) { el.dataset.jhAsked = '1'; continue; }
       const id = 'jhq' + (++qSeq);
       el.dataset.jhq = id;
       const required = /\*\s*$/.test(clean(labelOf(el))) || el.required || el.getAttribute('aria-required') === 'true' ||
@@ -355,14 +367,18 @@
     // label="Yes"> inside <spl-radio-group label="Are you eligible to work in Israel?">
     // (seen on its own component, 2026-11-23). Wix's and ServiceNow's Yes/No questions.
     for (const grp of ariaRadioGroups()) {
-      if (grp.items.some(i => i.getAttribute('aria-checked') === 'true') || grp.items[0].dataset.jhAsked) continue;
+      if (grp.items[0].dataset.jhAsked) continue;
+      if (!all && grp.items.some(i => i.getAttribute('aria-checked') === 'true')) { grp.items.forEach(e => { e.dataset.jhAsked = '1'; }); continue; }
       const id = 'jhq' + (++qSeq);
       grp.items.forEach(e => { e.dataset.jhq = id; });
       out.push({selector: id, label: grp.label.replace(/\s*[*✱]\s*$/, ''), type: 'radio',
                 options: grp.items.map(radioText), required: grp.required});
     }
     for (const [g, r] of radios) {
-      if (r.els.some(e => e.checked)) continue;
+      // Every option of an answered group is marked: an unmarked, unchecked "Yes"
+      // next to a checked "No" looked like a new question every 2 s, forever
+      // (Nagish, 2026-11-29: 270 "new-step" rounds in 7 minutes).
+      if (!all && r.els.some(e => e.checked)) { r.els.forEach(e => { e.dataset.jhAsked = '1'; }); continue; }
       const id = 'jhq' + (++qSeq);
       r.els.forEach(e => { e.dataset.jhq = id; });
       out.push({selector: id, label: r.label.replace(/\s*[*✱]\s*$/, ''), type: 'radio', options: r.options,
@@ -388,7 +404,8 @@
         } else jt('radio-miss', {q: a.selector, want: v, options: els.map(radioText)});
       } else if (t === 'radio') {
         const labFor = e => (e.getRootNode() || document).querySelector('label[for="' + CSS.escape(e.id || '-') + '"]');
-        const hit = els.find(e => norm((labFor(e) || {}).textContent || e.value) === norm(v));
+        // A wrapping <label><input> Yes</label> counts too (the Nagish stand-in, 2026-11-29).
+        const hit = els.find(e => norm((labFor(e) || e.closest('label') || {}).textContent || e.value) === norm(v));
         if (hit) {
           const target = vis(hit) ? hit : (labFor(hit) || hit);
           await clickInPage(target);

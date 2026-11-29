@@ -152,7 +152,16 @@ def _run(stack, users, tmp_path, job_url, pattern, handler, prepared, mode="B", 
     return dict(row), dict(job)
 
 
-def test_b0_extension_fills_submits_and_reports_sent(stack, users, tmp_path):
+def test_b0_extension_fills_submits_and_reports_sent(stack, users, tmp_path, monkeypatch):
+    # Questions come from the current answerer, never the old sheet (0.7.5).
+    import app as _app
+    import apply_engine as _ae
+    monkeypatch.setattr(_app, "GEMINI_KEY", "test")
+    monkeypatch.setattr(_ae, "_claude_json", lambda prompt, **kw: [
+        {"selector": q["selector"], "value": "Yes", "confidence": "high"}
+        for q in (json.loads(prompt.split("Questions (JSON array): ", 1)[1].split("\n\nReturn ONLY", 1)[0])
+                  if "ON BEHALF of the applicant" in prompt else []) if "authorized" in q["label"]])
+    monkeypatch.setattr(_ae, "extract_applicant_data", lambda text, email, fallback_name="": {"email": email})
     posts = []
 
     def lever(route, request):
@@ -588,3 +597,83 @@ def test_b0_run_b_extension_press_goes_through_on_a_page_world_only_submit(stack
                     "https://jobs.smartrecruiters.com/**", sr, [], mode="B", as_eran=press_for_me)
     assert sent, "the extension's press sent nothing"
     assert (row["outcome"], row["pressed_by"]) == ("sent", "extension"), row
+
+
+# Nagish's Comeet form as the owner saw it on 2026-11-29: two Yes/No questions
+# already on "No", the two text answers and the note already written from the old
+# server engine's sheet ("1-3 Years", "I am highly motivated..."), nothing asked.
+NAGISH_FORM = """<html><body><form onsubmit="return false">
+<label for="fn">First name</label><input id="fn" name="firstName" type="text">
+<label for="cvf">Resume</label><input id="cvf" name="cv" type="file">
+<div class="form-group"><label class="control-label">Do you have direct experience building and launching B2C software products (consumer mobile, desktop, or subscription products)? *</label>
+  <div class="radio"><label><input type="radio" id="b2y" name="b2c" value="y"> Yes</label></div>
+  <div class="radio"><label><input type="radio" id="b2n" name="b2c" value="n" checked> No</label></div></div>
+<div class="q"><label for="ex">Share an example of something you personally prototyped or built using AI, code, or other tools. *</label>
+  <textarea id="ex" name="ex">I operationalized GenAI capabilities across discovery products at DAZN.</textarea></div>
+<label for="inputNote">Personal note</label><textarea id="inputNote" name="comment"></textarea>
+<button type="button" onclick="fetch('/careers-api/2.0/company/x/positions/y/apply', {method: 'POST', body: JSON.stringify({
+  b2c: (document.querySelector('input[name=b2c]:checked') || {}).value, ex: document.getElementById('ex').value,
+  note: document.getElementById('inputNote').value})})">SUBMIT APPLICATION</button>
+</form></body></html>"""
+
+
+def test_b0_prefilled_answers_are_asked_again_and_the_old_sheet_fills_contacts_only(stack, users, tmp_path, monkeypatch):
+    """The owner, 2026-11-29 (Nagish): "your answers are still wrong" - B2C on "No",
+    AI tools on "No", the old sheet's text and note. 0.7.4 asked nothing because the
+    form was already filled, and re-checked every 2 s for 7 minutes."""
+    import app as _app
+    import apply_engine as _ae
+    monkeypatch.setattr(_app, "GEMINI_KEY", "test")
+
+    def fake(prompt, **kw):
+        if "ON BEHALF of the applicant" not in prompt:
+            return {}
+        qs = json.loads(prompt.split("Questions (JSON array): ", 1)[1].split("\n\nReturn ONLY", 1)[0])
+        out = []
+        for q in qs:
+            if "B2C" in q["label"]:
+                out.append({"selector": q["selector"], "value": "Yes", "confidence": "high"})
+            elif "prototyped" in q["label"]:
+                out.append({"selector": q["selector"], "value": "I built Job Hunter from idea to launch.", "confidence": "high"})
+        return out
+    monkeypatch.setattr(_ae, "_claude_json", fake)
+    monkeypatch.setattr(_ae, "extract_applicant_data", lambda text, email, fallback_name="": {"email": email})
+    sent = []
+
+    def comeet(route, request):
+        u = request.url
+        if "careers-api" in u:
+            sent.append(json.loads(request.post_data or "{}"))
+            return route.fulfill(status=200, content_type="application/json", body='{"status":200}')
+        if "comeet.co/" in u:
+            return route.fulfill(status=200, content_type="text/html", body=NAGISH_FORM)
+        route.fulfill(status=200, content_type="text/html", body=COMEET_PAGE)
+
+    def eran(tab):
+        f = None
+        for _ in range(80):
+            f = next((x for x in tab.frames if "://www.comeet.co/" in x.url), None)
+            if f and f.evaluate("document.getElementById('b2y') && document.getElementById('b2y').checked"):
+                break
+            tab.wait_for_timeout(500)
+        if not (f and f.evaluate("document.getElementById('b2y').checked")):
+            c = stack["db"].get_db()
+            tr = [tuple(r) for r in c.execute("SELECT step, data FROM device_traces ORDER BY id DESC LIMIT 12").fetchall()]
+            c.close()
+            raise AssertionError("B2C stayed on No; trace %s" % tr)
+        tab.wait_for_timeout(7000)                    # long enough for 0.7.4's endless re-check to show
+        f.evaluate("document.querySelector('button').click()")
+
+    old_sheet = [{"label": "First name", "value": "Dana"},
+                 {"label": "Personal note", "value": "I am highly motivated to apply for the position."},
+                 {"label": "Yes", "value": "[object Object]"}]
+    row, job = _run(stack, users, tmp_path, COMEET_JOB.replace("AB.123", "AB.999"),
+                    ["https://www.comeet.com/**", "https://www.comeet.co/**"], comeet, old_sheet, mode="A", as_eran=eran)
+    assert row["outcome"] == "sent", row
+    got = sent[0]
+    assert got["b2c"] == "y" and got["ex"] == "I built Job Hunter from idea to launch.", got
+    assert "highly motivated" not in got["note"], got
+    c = stack["db"].get_db()
+    steps = c.execute("SELECT COUNT(*) FROM device_traces WHERE step='new-step' AND url LIKE '%comeet.co%'").fetchone()[0]
+    c.close()
+    assert steps <= 1, "re-checked %d times" % steps
