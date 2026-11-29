@@ -376,3 +376,33 @@ def test_note_hook_may_not_copy_the_posting_and_the_note_is_never_cut_mid_word()
                                   llm=lambda p: json.dumps(long))
     assert note == "Getting a dealer's sales team to act on what the data tells them is the part I'd want to work on. At DAZN TLV retention went up 36%.", note
 
+
+
+def test_b1_a_listed_account_may_pair_and_nobody_else(stack, users, monkeypatch):
+    """B1.0 (2026-11-29): the store reviewer needs a test account that is not an
+    admin. DEVICE_USERS names such accounts; everyone else still gets nothing."""
+    import ratelimit
+    ratelimit.reset_all()
+    monkeypatch.delenv("DEVICE_USERS", raising=False)
+    assert users["a"].get("/api/device/code")[0] == 403
+    c = stack["db"].get_db()
+    a_email = [r[0] for r in c.execute("SELECT email FROM users WHERE COALESCE(role,'')<>'admin' ORDER BY id").fetchall()][0]
+    c.close()
+    monkeypatch.setenv("DEVICE_USERS", " Other@x.test , " + a_email.upper())
+    st, _h, body = users["a"].get("/api/device/code")
+    assert st == 200, body
+    anon = Client(stack["port"])
+    st, _l, body = anon.post_json("/api/device/pair", {"code": json.loads(body)["code"], "label": "reviewer"},
+                                  extra_headers={"Sec-Fetch-Site": "none"})
+    assert st == 200, body
+    auth = {"Authorization": "Bearer " + json.loads(body)["token"]}
+    import http.client
+    h = http.client.HTTPConnection("127.0.0.1", stack["port"], timeout=30)
+    h.request("GET", "/api/device/jobs", headers=auth)
+    assert h.getresponse().status == 200
+    monkeypatch.setenv("DEVICE_USERS", "")         # taken off the list: the token stops working
+    h = http.client.HTTPConnection("127.0.0.1", stack["port"], timeout=30)
+    h.request("GET", "/api/device/jobs", headers=auth)
+    assert h.getresponse().status == 401
+    # The admin-only views stay admin-only.
+    assert users["a"].get("/api/admin/device-trace")[0] == 403

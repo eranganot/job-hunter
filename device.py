@@ -76,8 +76,22 @@ def pair(code: str, label: str = "") -> str | None:
         conn.close()
 
 
+def allowed(user) -> bool:
+    """Who may pair a device: admins, plus the accounts the owner lists in the
+    Railway variable DEVICE_USERS (comma-separated emails) - B1.0, 2026-11-29:
+    the store reviewer's test account. Nobody else until the owner's Gate C."""
+    if not user:
+        return False
+    u = dict(user)
+    if (u.get("role") or "").strip().lower() == "admin":
+        return True
+    import os
+    listed = {e.strip().lower() for e in os.environ.get("DEVICE_USERS", "").split(",") if e.strip()}
+    return (u.get("email") or "").strip().lower() in listed
+
+
 def user_for(headers) -> dict | None:
-    """The admin account behind 'Authorization: Bearer <device token>', or None."""
+    """The allowed account behind 'Authorization: Bearer <device token>', or None."""
     auth = (headers.get("Authorization", "") if headers else "") or ""
     if not auth.lower().startswith("bearer "):
         return None
@@ -89,7 +103,7 @@ def user_for(headers) -> dict | None:
         r = conn.execute(
             "SELECT u.*, t.id AS device_token_id FROM device_tokens t JOIN users u ON u.id=t.user_id "
             "WHERE t.token_hash=? AND COALESCE(t.revoked,0)=0", (_h(token),)).fetchone()
-        if not r or (r["role"] or "").strip().lower() != "admin":
+        if not r or not allowed(r):
             return None
         conn.execute("UPDATE device_tokens SET last_used_at=? WHERE id=?", (_now(), r["device_token_id"]))
         conn.commit()

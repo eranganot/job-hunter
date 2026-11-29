@@ -53,7 +53,7 @@
     const fold = document.createElement('button');
     fold.textContent = '–'; fold.title = 'Fold';
     fold.style.cssText = 'float:right;margin:-4px -4px 0 8px;border:0;background:transparent;color:#94a3b8;cursor:pointer;font-size:16px';
-    const p = document.createElement('div'); p.textContent = 'Job Hunter B0 · ' + text;
+    const p = document.createElement('div'); p.textContent = 'Job Hunter · ' + text;
     fold.onclick = () => { const f = p.style.display !== 'none'; p.style.display = f ? 'none' : ''; fold.textContent = f ? 'Job Hunter ▸' : '–';
                            [...bar.querySelectorAll('button')].forEach(b => { if (b !== fold) b.style.display = f ? 'none' : ''; }); };
     bar.appendChild(fold); bar.appendChild(p);
