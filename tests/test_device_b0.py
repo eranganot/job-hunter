@@ -168,6 +168,11 @@ def test_the_device_gets_the_cover_letter_as_text_and_as_a_named_pdf(stack, user
     conn.close()
     anon, auth = _pair(stack, users)
 
+    # Off by default since 2026-11-29 (the owner: the note reads as AI) ...
+    st, _l, body = anon.get("/api/device/jobs/%d/cover-letter" % jid, auth)
+    got = json.loads(body)
+    assert st == 200 and got["note"] == "" and got["short"] == "" and got["note_box"] is False, got
+    monkeypatch.setenv("JH_PERSONAL_NOTE", "1")         # ... and back on with the Railway variable
     st, _l, body = anon.get("/api/device/jobs/%d/cover-letter" % jid, auth)
     assert st == 200, body
     got = json.loads(body)

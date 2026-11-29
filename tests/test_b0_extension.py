@@ -400,7 +400,9 @@ def test_b0_smartrecruiters_shadow_form_gets_contact_details_cv_and_note(stack, 
     assert got["first"] == "admin" and got["email"] == "admin@example.test" == got["confirm"], got   # one-word account name: no last name
     assert got["phone"] == "0541234567" or got["phone"].replace("-", "").replace(" ", "") == "0541234567", got
     assert got["resume"].endswith(" CV %d.pdf" % datetime.date.today().year) and got["easy"] == "", got
-    assert got["note"].startswith("Dear Hiring Team"), got        # no cover-letter file field: the whole letter
+    # The owner, 2026-11-29: no personal note for now - the note box stays empty
+    # even without a cover-letter file field (it used to get the whole letter).
+    assert got["note"] == "", got
 
 
 # SmartRecruiters in two steps, as the owner saw it on Wix and Check Point
