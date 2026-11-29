@@ -273,6 +273,9 @@ export const api = {
   markApplied: (id: number) => request(`/api/jobs/${id}/applied`, "POST", { notes: "Marked applied manually" }),
   /** B1.3: a one-time code that connects the browser extension to this account. */
   deviceCode: () => request<{ code: string; minutes: number }>("/api/device/code", "GET"),
+  /** B1 trial: every application the extension filled, its verdict and the owner's mark. */
+  trial: () => request<TrialData>("/api/device/trial", "GET"),
+  markTrial: (id: number, mark: "right" | "wrong", note = "") => request(`/api/device/trial/${id}`, "POST", { mark, note }),
   later: (id: number) => request(`/api/jobs/${id}/later`, "POST", {}),
   // Puts a job back in the review queue and clears every apply field. Also the
   // way to undo a bulk-marked "applied" that was never applied to.
@@ -503,3 +506,13 @@ export function openLabel(job: { url: string; linkType: string }): string {
   }
   return "Open";
 }
+
+export type TrialItem = {
+  id: number; job_id: number; system: string; outcome: string; pressed_by: string; created_at: string;
+  verdict_sure: number; verdict_reasons: string[]; mark: "right" | "wrong" | null; mark_note: string | null;
+  title: string | null; company: string | null;
+};
+export type TrialData = {
+  items: TrialItem[];
+  summary: { filled: number; marked: number; sure_marked: number; sure_wrong: number; unsure_marked: number; wrong: number; systems: string[] };
+};

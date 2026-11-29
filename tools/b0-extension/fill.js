@@ -488,6 +488,29 @@
     return out.slice(0, 6);
   }
   const markAsked = () => deepAll('[data-jhq]').forEach(e => { e.dataset.jhAsked = '1'; });
+  // Required questions still empty (B1 trial verdict): a field marked required or
+  // labelled with "*", a radio group with nothing chosen. Files are judged apart (CV).
+  function requiredEmpty() {
+    const out = [], groups = new Set();
+    for (const el of fields()) {
+      const t = (el.type || '').toLowerCase();
+      if (t === 'file' || t === 'hidden') continue;
+      const lab = clean(questionLabel(el) || labelOf(el) || '');
+      const req = el.required || el.getAttribute('aria-required') === 'true' || /\*\s*$/.test(clean(labelOf(el)));
+      if (!req || !lab) continue;
+      if (t === 'radio') {
+        const g = el.name || lab; if (groups.has(g)) continue; groups.add(g);
+        if (![...document.getElementsByName(el.name)].some(r => r.checked)) out.push(lab.replace(/\s*[*✱]\s*$/, '').slice(0, 80));
+        continue;
+      }
+      const shown = ghControl(el) ? clean((ghControl(el).innerText || '').replace(/^select\.\.\.$/i, '')) : '';
+      if (t === 'checkbox' ? !el.checked : !(clean(el.value) || shown)) out.push(lab.replace(/\s*[*✱]\s*$/, '').slice(0, 80));
+    }
+    for (const g of ariaRadioGroups()) {
+      if (g.required && !g.items.some(i => i.getAttribute('aria-checked') === 'true')) out.push(g.label.slice(0, 80));
+    }
+    return [...new Set(out)].slice(0, 8);
+  }
 
   const fileInputs = () => fields().filter(el => (el.type || '').toLowerCase() === 'file');
   const fileText = el => (el.name || '') + ' ' + (el.id || '') + ' ' + labelOf(el) + ' ' +
@@ -571,5 +594,5 @@
   const THANKS = /thank you for (applying|your application|submitting)|application (has been |was )?(received|submitted)|we('ve| have) received your application/i;
   const confirmed = () => THANKS.test(document.body ? document.body.innerText : '');
 
-  window.JHFill = {siteErrors, unlabeled: () => unlabeledGroups, fields, hasForm, fill, fillBasics, questions, applyAnswers, markAsked, openRadioGroups, nextButton, clickInPage, attachFile, attachCover, coverInput, noteFields, setNote, submitButton, personCheck, confirmed};
+  window.JHFill = {requiredEmpty, siteErrors, unlabeled: () => unlabeledGroups, fields, hasForm, fill, fillBasics, questions, applyAnswers, markAsked, openRadioGroups, nextButton, clickInPage, attachFile, attachCover, coverInput, noteFields, setNote, submitButton, personCheck, confirmed};
 })();

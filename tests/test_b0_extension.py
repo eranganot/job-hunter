@@ -809,6 +809,7 @@ GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventD
   <div class="select__control" id="c1"><div class="sv">Select...</div><input id="q1" role="combobox" aria-expanded="false" type="text"></div></div>
 <div><label for="q2">Do you have the legal right to work in Israel?*</label>
   <div class="select__control" id="c2"><div class="sv">Select...</div><input id="q2" role="combobox" aria-expanded="false" type="text"></div></div>
+<label for="addr">Address Line 1*</label><input id="addr" type="text">
 <div><label for="q3">Location (City)</label>
   <div class="select__control" id="c3"><div class="sv">Select...</div><input id="q3" role="combobox" aria-expanded="false" type="text"></div></div>
 <button type="submit">Submit application</button></form>
@@ -881,6 +882,12 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
     assert row["outcome"] == "sent", row
     got = sent[0]
     assert got["worked"] == "No" and got["right"] == "Yes" and got["city"] == "Tel Aviv, Israel" and got["cv"] and got["email"], got
+    # B1 trial: its own verdict travels with the attempt - the address it could not
+    # fill means "would have come back to you" (2026-11-29).
+    c = stack["db"].get_db()
+    v = c.execute("SELECT verdict_sure, verdict_reasons FROM device_attempts ORDER BY id DESC LIMIT 1").fetchone()
+    c.close()
+    assert v["verdict_sure"] == 0 and "Address Line 1" in v["verdict_reasons"], dict(v)
 
 
 # BigID, 2026-11-29: Greenhouse's form inside the company's own careers page. The

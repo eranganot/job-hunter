@@ -9,7 +9,7 @@ import {
   Download, LifeBuoy, Copy,
   Gauge, Megaphone, Wrench,
 } from "lucide-react";
-import { api, toUiJob, linkSiteName, openLabel, type UiJob, type Me, type Stats, type Activity, type CvOptimizerResult, type LockedMatches } from "./api/client";
+import { api, toUiJob, linkSiteName, openLabel, type UiJob, type TrialData, type TrialItem, type Me, type Stats, type Activity, type CvOptimizerResult, type LockedMatches } from "./api/client";
 import { enablePush, pushState } from "./lib/push";
 
 type View = "swipe" | "dashboard";
@@ -1288,6 +1288,58 @@ function useExtension(): ExtState | null {
   return ext;
 }
 
+/* B1 trial (2026-11-29): Gate B is decided on this record. For each application the
+   extension filled: its own verdict, and the owner's mark - Right = nothing to fix,
+   Wrong = he fixed something (what, in a short note). */
+function ExtTrial() {
+  const [data, setData] = useState<TrialData | null>(null);
+  const [open, setOpen] = useState(false);
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const [err, setErr] = useState("");
+  const load = useCallback(() => { api.trial().then(setData).catch((e: any) => setErr(e?.message || "")); }, []);
+  useEffect(() => { load(); }, [load]);
+  if (err || !data || !data.items.length) return null;
+  const s = data.summary;
+  const todo = data.items.filter((i) => !i.mark);
+  const mark = async (it: TrialItem, m: "right" | "wrong") => {
+    if (m === "wrong" && !(notes[it.id] || "").trim()) { setNotes({ ...notes, [it.id]: notes[it.id] ?? "" }); return; }
+    await api.markTrial(it.id, m, notes[it.id] || "");
+    load();
+  };
+  const Row = (it: TrialItem) => (
+    <div key={it.id} className="border-t border-gray-800 pt-2 space-y-1">
+      <div className="text-sm text-white">{it.company} · {it.title}</div>
+      <div className="text-xs text-gray-400">{it.system} · {it.outcome === "sent" ? "sent" : it.outcome.replace("_", " ")} · {it.created_at.slice(0, 16)}</div>
+      <div className={`text-xs ${it.verdict_sure ? "text-emerald-300" : "text-amber-300"}`}>
+        {it.verdict_sure ? "Its verdict: would have sent it on its own" : "Its verdict: would have come back to you - " + it.verdict_reasons.slice(0, 3).join("; ")}
+      </div>
+      {it.mark
+        ? <div className="text-xs text-gray-300">Your mark: <b>{it.mark}</b>{it.mark_note ? " - " + it.mark_note : ""}</div>
+        : <div className="space-y-1">
+            {notes[it.id] !== undefined && <input value={notes[it.id]} onChange={(e) => setNotes({ ...notes, [it.id]: e.target.value })}
+              placeholder="What did you fix? (e.g. B2C question was No)" className="w-full px-2 py-1 rounded bg-gray-900 border border-gray-700 text-xs text-white" />}
+            <div className="flex gap-2">
+              <button onClick={() => mark(it, "right")} className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs">Right - nothing to fix</button>
+              <button onClick={() => mark(it, "wrong")} className="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-white text-xs">
+                {notes[it.id] !== undefined ? "Save as wrong" : "Wrong - I fixed something"}</button>
+            </div>
+          </div>}
+    </div>
+  );
+  return (
+    <div className="rounded-xl border border-gray-700 bg-gray-900/40 p-3 space-y-2">
+      <button onClick={() => setOpen(!open)} className="w-full text-left">
+        <div className="text-sm font-medium text-white">Extension trial: {todo.length} to mark</div>
+        <div className="text-xs text-gray-400">
+          {s.marked} of {s.filled} marked · "would have sent": {s.sure_marked - s.sure_wrong} right, {s.sure_wrong} wrong ·
+          {" "}Gate B needs 30 marked across 3+ systems ({s.systems.length} so far) and none of the "would have sent" wrong.
+        </div>
+      </button>
+      {open && <div className="space-y-2">{(todo.length ? todo : data.items.slice(0, 10)).map(Row)}</div>}
+    </div>
+  );
+}
+
 function ExtApplyAll({ ext, jobs, onReload }: { ext: ExtState; jobs: UiJob[]; onReload?: () => void }) {
   const ids = jobs.filter((j) => j.extSystem).map((j) => j.id);
   const [busy, setBusy] = useState(false);
@@ -1405,6 +1457,7 @@ function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: 
         )}
       </div>
       {ext && jobs.length > 0 && <ExtApplyAll ext={ext} jobs={jobs} onReload={onReload} />}
+      {ext && ext.paired && <ExtTrial />}
       {checkMsg && <p className="text-xs text-gray-400 -mt-1">{checkMsg}</p>}
       {applyMsg && <p className="text-xs text-gray-400 -mt-1">{applyMsg}</p>}
       {!jobs.length

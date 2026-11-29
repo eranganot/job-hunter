@@ -9,6 +9,9 @@
   const ask = msg => new Promise(res => { try { chrome.runtime.sendMessage(msg, res); } catch (e) { res(null); } });
   const wait = ms => new Promise(r => setTimeout(r, ms));
   let task = null, reported = false, submittedAt = 0, pressedBy = 'user', checkSeen = '';
+  // B1 trial (2026-11-29): the extension's own verdict on its fill - "would have sent"
+  // only when every check passed - reported with the attempt for the owner to mark.
+  let verdict = null;
   let pressForMe = () => {};
   // What the extension did on this page, step by step, sent to Job Hunter so a
   // failure can be read instead of guessed (2026-11-23: City and SmartRecruiters'
@@ -33,7 +36,7 @@
     if (outcome === 'nothing_sent') laterSend();
     await ask({type: 'report', attempt: Object.assign({job_id: task.jobId, outcome, site_status: String(siteStatus || ''),
       detail: (checkSeen ? '[' + checkSeen + ' shown] ' : '') + (detail || ''), pressed_by: pressedBy,
-      device: 'chrome', url: location.href}, extra || {})});
+      device: 'chrome', url: location.href}, verdict ? {verdict} : {}, extra || {})});
     banner('Reported: ' + outcome + (siteStatus ? ' (' + siteStatus + ')' : '') + '. You can close this tab.', 'done');
   }
 
@@ -228,6 +231,21 @@
       trace('next', {how});
     }
     await pressNext();
+    // Judged on the extension's own fill, before Eran touches the form.
+    const judge = q => {
+      const r = [];
+      if (!cv) r.push('no CV attached');
+      for (const u of (q && q.unsure) || []) r.push('not sure: ' + u);
+      for (const l of JHFill.requiredEmpty()) r.push('required field empty: ' + l);
+      const errs = JHFill.siteErrors(); if (errs.length) r.push('the site shows: ' + errs.slice(0, 2).join('; '));
+      const c = JHFill.personCheck(); if (c) r.push(c + ' showing');
+      const all = [...new Set(((verdict && verdict.reasons) || []).concat(r))];
+      verdict = {sure: !all.length, reasons: all};
+      trace('verdict', verdict);
+    };
+    judge(q1);
+    const verdictLine = () => verdict.sure ? ' Would have sent it on its own.' :
+      ' Would have come back to you: ' + verdict.reasons.slice(0, 3).join('; ') + '.';
     const answered = n => n.n ? ', ' + n.n + ' questions answered' : '';
     const leftOver = n => n.unsure.length ? ' Yours to answer: ' + n.unsure.slice(0, 3).join('; ') + '.' : '';
     const line = 'Filled ' + res.filled + ' of ' + (task.prepared || []).length + ' prepared answers' + answered(q1) +
@@ -264,6 +282,7 @@
         const b = JHFill.fillBasics(task.applicant, basicsOpts);
         const q = await answerRound();
         JHFill.markAsked();
+        judge(q);
         const nb = JHFill.submitButton();
         if (nb && nb !== seenBtn) { seenBtn = nb; nb.addEventListener('click', () => mark('user'), {capture: true, once: true}); }
         if (b || q.n || q.unsure.length)
@@ -303,7 +322,7 @@
       banner(line + ' Nothing was prepared for this job: fill the form, then press "Submit for me".', 'ready');
     } else if (task.batch) {
       // Apply all, review mode: Eran checks each form, then sends it or closes the tab to skip it.
-      banner('Apply all, ' + task.batch.n + ' of ' + task.batch.total + '. ' + line +
+      banner('Apply all, ' + task.batch.n + ' of ' + task.batch.total + '. ' + line + verdictLine() +
              ' Check it, then press Submit or "Submit for me". Close this tab to skip this job.', 'ready');
     } else {
       banner(line + ' Check the form and press Submit yourself.');
