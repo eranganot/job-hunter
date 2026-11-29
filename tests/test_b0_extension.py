@@ -788,3 +788,77 @@ def test_b1_apply_all_opens_each_job_in_turn_and_each_waits_for_erans_submit(sta
 def _ae_mod():
     import apply_engine
     return apply_engine
+
+
+# Greenhouse's new job board as read on Tenable's live form (2026-11-29): labelled
+# inputs, a visually hidden CV input, and react-select dropdowns that open only on
+# mouse UP over the control while its input has focus - a click, a key or typed text
+# leaves them shut.
+GH_JOB = "https://job-boards.greenhouse.io/acme-b1/jobs/777"
+GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventDefault(); fetch('/acme-b1/jobs/777/submit', {method: 'POST', body: JSON.stringify({
+  first: document.getElementById('first_name').value, email: document.getElementById('email').value,
+  cv: (document.getElementById('resume').files[0] || {}).name,
+  worked: document.querySelector('#c1').dataset.v || '', right: document.querySelector('#c2').dataset.v || ''})})
+  .then(() => { document.body.innerHTML = '<h2>Thank you for applying.</h2>'; })">
+<label for="first_name">First Name*</label><input id="first_name" type="text">
+<label for="last_name">Last Name*</label><input id="last_name" type="text">
+<label for="email">Email*</label><input id="email" type="text">
+<label for="resume">Attach</label><input id="resume" type="file" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">
+<div><label for="q1">Have you ever previously worked for Acme?*</label>
+  <div class="select__control" id="c1"><div class="sv">Select...</div><input id="q1" role="combobox" aria-expanded="false" type="text"></div></div>
+<div><label for="q2">Do you have the legal right to work in Israel?*</label>
+  <div class="select__control" id="c2"><div class="sv">Select...</div><input id="q2" role="combobox" aria-expanded="false" type="text"></div></div>
+<button type="submit">Submit application</button></form>
+<script>
+for (const id of ['q1', 'q2']) {
+  const inp = document.getElementById(id), ctl = inp.closest('.select__control'); let down = false;
+  ctl.addEventListener('mousedown', () => { down = true; });
+  ctl.addEventListener('mouseup', () => {
+    if (!down || document.activeElement !== inp) return; down = false;
+    if (document.getElementById('react-select-' + id + '-listbox')) return;
+    const lb = document.createElement('div'); lb.id = 'react-select-' + id + '-listbox'; lb.setAttribute('role', 'listbox');
+    for (const t of ['Yes', 'No']) { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t;
+      o.onclick = () => { ctl.querySelector('.sv').textContent = t; ctl.dataset.v = t; lb.remove(); }; lb.appendChild(o); }
+    ctl.parentElement.appendChild(lb); inp.setAttribute('aria-expanded', 'true');
+  });
+  document.addEventListener('mousedown', e => { const lb = document.getElementById('react-select-' + id + '-listbox');
+    if (lb && !ctl.contains(e.target) && !lb.contains(e.target)) lb.remove(); });
+}
+</script></body></html>"""
+
+
+def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, tmp_path, monkeypatch):
+    """B1.2 (the owner, 2026-11-29: "yes, add greenhouse"): Greenhouse jobs go
+    through the extension too. 0.9.1 had no Greenhouse host and could not open
+    its dropdowns."""
+    import app as _app
+    import apply_engine as _ae
+    monkeypatch.setattr(_app, "GEMINI_KEY", "test")
+
+    def fake(prompt, **kw):
+        if "ON BEHALF of the applicant" not in prompt:
+            return {}
+        qs = json.loads(prompt.split("Questions (JSON array): ", 1)[1].split("\n\nReturn ONLY", 1)[0])
+        return [{"selector": q["selector"], "value": "No" if "previously" in q["label"] else "Yes", "confidence": "high"}
+                for q in qs if "previously" in q["label"] or "legal right" in q["label"]]
+    monkeypatch.setattr(_ae, "_claude_json", fake)
+    monkeypatch.setattr(_ae, "extract_applicant_data", lambda text, email, fallback_name="": {"email": email})
+    import ratelimit
+    ratelimit.reset_all()
+    sent = []
+
+    def gh(route, request):
+        if request.method == "POST":
+            sent.append(json.loads(request.post_data or "{}"))
+            return route.fulfill(status=200, content_type="application/json", body="{}")
+        route.fulfill(status=200, content_type="text/html", body=GH_FORM)
+
+    def eran(tab):
+        tab.wait_for_function("document.querySelector('#c1') && document.querySelector('#c1').dataset.v === 'No' && document.querySelector('#c2').dataset.v === 'Yes'", timeout=40000)
+        tab.wait_for_function("document.getElementById('resume').files.length === 1", timeout=20000)
+        tab.click("button[type=submit]")
+
+    row, job = _run(stack, users, tmp_path, GH_JOB, "https://job-boards.greenhouse.io/**", gh, [], mode="A", as_eran=eran)
+    assert row["outcome"] == "sent", row
+    got = sent[0]
+    assert got["worked"] == "No" and got["right"] == "Yes" and got["cv"] and got["email"], got

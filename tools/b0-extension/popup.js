@@ -1,4 +1,4 @@
-const B0_SYSTEMS = ['Comeet', 'Lever', 'SmartRecruiters'];
+const B0_SYSTEMS = ['Comeet', 'Lever', 'SmartRecruiters', 'Greenhouse'];
 const $ = id => document.getElementById(id);
 const send = msg => new Promise(res => chrome.runtime.sendMessage(msg, res));
 
@@ -63,7 +63,7 @@ async function show() {
 function jobLink(u) {
   try {
     const x = new URL(u);
-    if (!/comeet\.com$|lever\.co$|smartrecruiters\.com$/.test(x.hostname)) return '';
+    if (!/comeet\.com$|lever\.co$|smartrecruiters\.com$|greenhouse\.io$/.test(x.hostname)) return '';
     let p = x.pathname.replace(/\/(apply|thanks)\/?$/, '');
     // SmartRecruiters' form page: oneclick-ui/company/<C>/publication/<id> -> the posting.
     const sr = p.match(/oneclick-ui\/company\/([^/]+)\/publication\/([^/]+)/);

@@ -28,6 +28,8 @@ APPROVED = {
         "https://*.comeet.com/*", "https://comeet.com/*", "https://*.comeet.co/*", "https://comeet.co/*",
         "https://jobs.lever.co/*", "https://jobs.eu.lever.co/*",
         "https://jobs.smartrecruiters.com/*",
+        # Greenhouse, approved by the owner 2026-11-29 ("yes, add greenhouse").
+        "https://boards.greenhouse.io/*", "https://job-boards.greenhouse.io/*", "https://job-boards.eu.greenhouse.io/*",
     ],
 }
 SHIPPED = (".js", ".html", ".json", ".png")

@@ -177,7 +177,44 @@
     window.postMessage({__jh: 'click', id}, '*');
     setTimeout(() => { window.removeEventListener('message', done); res('no-page-world'); }, 1500);
   });
+  // Greenhouse's dropdowns (job-boards.greenhouse.io, 2026-11-29, read on Tenable's
+  // live form): a react-select whose wrapper opens the list on mouse UP over the
+  // control while its input has focus - a click, a mousedown alone, a key or typed
+  // text left it shut. The options are [role=option] in #react-select-<id>-listbox,
+  // and a plain click on one selects it.
+  const ghControl = el => el.closest && el.closest('.select__control');
+  async function ghOpen(el) {
+    const ctl = ghControl(el);
+    el.focus();
+    ctl.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
+    ctl.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, cancelable: true, button: 0}));
+    await new Promise(r => setTimeout(r, 350));
+  }
+  const ghOptions = el => [...document.querySelectorAll('#react-select-' + CSS.escape(el.id || '-') + '-listbox [role="option"]')];
+  const ghClose = el => { el.blur(); document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); };
+  async function ghPick(el, value) {
+    const want = norm(String(value));
+    const find = () => { const o = ghOptions(el);
+      return o.find(x => norm(x.textContent) === want) || o.find(x => norm(x.textContent).startsWith(want)) ||
+             o.find(x => want.startsWith(norm(x.textContent)) && norm(x.textContent)); };
+    await ghOpen(el);
+    let o = find();
+    for (let i = 0; !o && i < 12; i++) {                 // a searchable list (Country, Location): type to narrow it
+      if (i === 0) setValue(el, String(value).split(',')[0]);
+      await new Promise(r => setTimeout(r, 300));
+      if (!ghOptions(el).length) await ghOpen(el);
+      o = find();
+    }
+    const ctl = ghControl(el);
+    if (!o) { jt('gh-miss', {label: labelOf(el).slice(0, 60), want, options: ghOptions(el).slice(0, 6).map(x => clean(x.textContent))}); ghClose(el); return false; }
+    o.click();
+    await new Promise(r => setTimeout(r, 250));
+    const shown = clean((ctl && ctl.innerText) || '');
+    jt('gh-pick', {label: labelOf(el).slice(0, 60), want, clicked: clean(o.textContent).slice(0, 60), shown: shown.slice(0, 60)});
+    return norm(shown).includes(norm(o.textContent));
+  }
   async function pickOption(el, value) {
+    if (ghControl(el)) return ghPick(el, value);
     const want = norm(String(value));
     setValue(el, String(value).split(',')[0]);
     const seen = [];
@@ -200,6 +237,13 @@
     return false;
   }
   async function comboOptions(el) {
+    if (ghControl(el)) {
+      await ghOpen(el);
+      const t = ghOptions(el).map(o => clean(o.textContent)).filter(Boolean).slice(0, 40);
+      ghClose(el);
+      await new Promise(r => setTimeout(r, 150));
+      return t;
+    }
     el.focus(); el.click();
     setValue(el, '');
     await new Promise(r => setTimeout(r, 700));
