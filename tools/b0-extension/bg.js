@@ -49,6 +49,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       await addTask(tab.id, msg.job, msg.applicant, c.mode, false);
       return reply({ok: true});
     }
+    if (msg.type === 'paired?') return reply({paired: !!(await cfg()).token});
     if (msg.type === 'applyAll') {
       const r = await api('/api/device/queue', {method: 'POST', body: JSON.stringify({job_ids: msg.jobIds || []})});
       if (r.status === 401) { await chrome.storage.local.remove('token'); return reply({error: 'unpaired'}); }

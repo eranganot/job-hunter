@@ -54,3 +54,15 @@ def test_one_job_at_a_time_with_a_lease_and_a_report_ends_its_turn(stack, users,
     assert dev.next_job(uid) == {"job": None, "paused": True, "left": 1}
     monkeypatch.delenv("DEVICE_APPLY_ENABLED")
     assert dev.queue_clear(uid) == 1 and dev.next_job(uid)["job"] is None
+
+
+def test_the_jobs_list_says_which_jobs_the_extension_fills(stack, users):
+    """B1.3: the app tags them "One-click apply" when the extension is in the browser."""
+    import json
+    db = stack["db"]; uid = _user_id(db, "alice@example.test")
+    lv = _job(db, uid, "https://jobs.lever.co/tagco/x", company="Tag Co", title="PM Tag One")
+    li = _job(db, uid, "https://www.linkedin.com/jobs/view/123", company="Tag Co", title="PM Tag Two")
+    st, _h, body = users["a"].get("/api/jobs?status=approved")
+    got = {j["id"]: j["ext_system"] for j in json.loads(body)["jobs"] if j["id"] in (lv, li)} if isinstance(json.loads(body), dict) \
+        else {j["id"]: j["ext_system"] for j in json.loads(body) if j["id"] in (lv, li)}
+    assert st == 200 and got == {lv: True, li: False}, got

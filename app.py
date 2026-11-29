@@ -6785,9 +6785,12 @@ class Handler(BaseHTTPRequestHandler):
                     ).fetchall()
                 jobs_list = [dict(r) for r in rows]
                 import apply_engine as _ae_route
+                import device as _dev_route
                 for _j in jobs_list:
                     _j["link_penalty"] = _links_mod.link_penalty(_j)
                     _j["apply_route"] = _ae_route.apply_route(_j.get("url"))
+                    # B1.3: a form system the extension fills (one-click with it installed).
+                    _j["ext_system"] = _ae_route.ats_name(_j.get("url") or "") in _dev_route.LINK_SYSTEMS
 
                 # ── Live feedback learning: recompute deterministic penalties so the
                 #    New/Approved tabs reflect the user's latest pass feedback on every
