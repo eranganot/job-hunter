@@ -6491,6 +6491,21 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_pdf)
             return
+        if path in ("/api/device/next", "/api/device/queue"):
+            # B1.1 Apply all: the extension's next job (claimed for 15 minutes) and the batch's state.
+            import device as _dev
+            _du = _dev.user_for(self.headers)
+            if not _du:
+                self.send_json({"error": "Not paired"}, 401)
+                return
+            if path == "/api/device/next":
+                _nx = _dev.next_job(_du["id"])
+                if _nx.get("job"):
+                    _nx["applicant"] = _dev.applicant(_du)
+                self.send_json(_nx)
+            else:
+                self.send_json(_dev.queue_status(_du["id"]))
+            return
         if path in ("/api/device/jobs", "/api/device/cv"):
             import device as _dev
             _du = _dev.user_for(self.headers)
@@ -7654,6 +7669,25 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 - a trace never breaks a run
                 print("[device] trace: %s" % exc)
             self.send_json({"ok": True})
+            return
+        if path in ("/api/device/queue", "/api/device/queue/done", "/api/device/queue/stop"):
+            import device as _dev
+            _du = _dev.user_for(self.headers)
+            if not _du:
+                self.send_json({"error": "Not paired"}, 401)
+                return
+            _b = self.read_json() or {}
+            if path == "/api/device/queue":
+                self.send_json(_dev.queue_add(_du["id"], (_b.get("job_ids") or [])[:200]))
+            elif path == "/api/device/queue/done":
+                try:
+                    _dev.queue_done(_du["id"], int(_b.get("job_id")), str(_b.get("outcome") or "skipped"))
+                except (TypeError, ValueError):
+                    self.send_json({"error": "job_id is required"}, 400)
+                    return
+                self.send_json({"ok": True})
+            else:
+                self.send_json({"stopped": _dev.queue_clear(_du["id"])})
             return
         if path == "/api/device/attempt":
             import device as _dev

@@ -1390,6 +1390,22 @@ def m0053_pick_links(conn):
     conn.commit()
 
 
+def m0054_device_queue(conn):
+    """B1.1 Apply all (2026-11-29): the jobs a user sent to the extension in one
+    batch. The extension takes one at a time with a lease; a lease that runs out
+    puts the job back; a reported job is done. Idempotent."""
+    conn.execute(ddl_for("""CREATE TABLE IF NOT EXISTS device_queue (
+        user_id     INTEGER NOT NULL,
+        job_id      INTEGER NOT NULL,
+        state       TEXT NOT NULL DEFAULT 'queued',
+        claim_until TEXT,
+        outcome     TEXT,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT,
+        PRIMARY KEY (user_id, job_id))""", conn))
+    conn.commit()
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1444,6 +1460,7 @@ MIGRATIONS = [
     (51, "search_speed",                m0051_search_speed),
     (52, "signup_waitlist",             m0052_signup_waitlist),
     (53, "pick_links",                  m0053_pick_links),
+    (54, "device_queue",                m0054_device_queue),
 ]
 
 

@@ -677,3 +677,112 @@ def test_b0_prefilled_answers_are_asked_again_and_the_old_sheet_fills_contacts_o
     steps = c.execute("SELECT COUNT(*) FROM device_traces WHERE step='new-step' AND url LIKE '%comeet.co%'").fetchone()[0]
     c.close()
     assert steps <= 1, "re-checked %d times" % steps
+
+
+def test_b1_apply_all_opens_each_job_in_turn_and_each_waits_for_erans_submit(stack, users, tmp_path, monkeypatch):
+    """B1.1 (2026-11-29): Apply all puts every fillable job in the batch; the
+    extension opens them one at a time, fills each, waits for the owner's Submit
+    (review mode), reports it and only then opens the next."""
+    monkeypatch.setattr(_ae_mod(), "_claude_json", lambda prompt, **kw: [])
+    db = stack["db"]
+    uid = _user_id(db, "admin@example.test")
+    urls = ["https://jobs.lever.co/acme-b1/%d" % n for n in (5101, 5102)]
+    ids = []
+    conn = db.get_db()
+    conn.execute("UPDATE jobs SET status='passed' WHERE user_id=? AND status='approved'", (uid,))
+    conn.commit(); conn.close()
+    for n, u in enumerate(urls):
+        jid = _new_job(db, uid, title="Batch PM %d" % n, company="Batch Co %d" % n)
+        c = db.get_db()
+        c.execute("UPDATE jobs SET status='approved', url=?, apply_prepared=? WHERE id=?",
+                  (u, json.dumps([{"label": "Full name", "value": "Dana Levi"}]), jid))
+        c.commit(); c.close()
+        ids.append(jid)
+    cv = tmp_path / "cv.pdf"
+    cv.write_bytes(b"%PDF-1.4\n% B1 test CV\n%%EOF\n")
+    c = db.get_db()
+    if not c.execute("SELECT 1 FROM user_profiles WHERE user_id=?", (uid,)).fetchone():
+        c.execute("INSERT INTO user_profiles (user_id) VALUES (?)", (uid,))
+    c.execute("UPDATE user_profiles SET cv_path=? WHERE user_id=?", (str(cv), uid))
+    c.commit(); c.close()
+    posts = []
+
+    def lever(route, request):
+        u = request.url
+        if request.method == "POST":
+            posts.append(u)
+            return route.fulfill(status=302, headers={"Location": u.split("/apply")[0] + "/thanks"})
+        body = THANKS if u.endswith("/thanks") else APPLY if u.endswith("/apply") else POSTING
+        route.fulfill(status=200, content_type="text/html", body=body)
+
+    import ratelimit
+    ratelimit.reset_all()                               # this module pairs many times
+    code = json.loads(users["admin"].get("/api/admin/device-code")[2])["code"]
+    ext = tempfile.mkdtemp()
+    shutil.copytree(EXT, ext, dirs_exist_ok=True)
+    m = json.load(open(os.path.join(ext, "manifest.json")))
+    m["host_permissions"].append("http://127.0.0.1/*")
+    json.dump(m, open(os.path.join(ext, "manifest.json"), "w"))
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(
+            tempfile.mkdtemp(), executable_path=CHROME, headless=False,
+            args=["--headless=new", "--no-sandbox", f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+        try:
+            ctx.route("https://jobs.lever.co/**", lever)
+            try:
+                sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+            except Exception:
+                pytest.skip("this Chrome does not load unpacked extensions")
+            ext_id = sw.url.split("/")[2]
+            popup = ctx.new_page()
+            popup.goto(f"chrome-extension://{ext_id}/popup.html")
+            popup.click("summary")
+            popup.fill("#server", "http://127.0.0.1:%d" % stack["port"])
+            popup.fill("#code", code)
+            popup.click("#pairBtn")
+            try:
+                popup.wait_for_selector("#applyAll:has-text('Apply all (2)')", timeout=20000)
+            except Exception:
+                raise AssertionError("popup shows: %r / %r" % (popup.inner_text("#applyAll"), popup.inner_text("#batchMsg")))
+            popup.click("#applyAll")
+            for u in urls:                                  # in turn: the second opens only after the first is sent
+                tab = None
+                for _ in range(120):
+                    tab = next((p for p in ctx.pages if u.split("/")[-1] in p.url), None)
+                    if tab:
+                        break
+                    ctx.pages[0].wait_for_timeout(250)
+                assert tab, "the batch never opened %s; tabs %s" % (u, [p.url for p in ctx.pages])
+                other = urls[1] if u == urls[0] else urls[0]
+                if u == urls[0]:
+                    assert not any(other.split("/")[-1] in p.url for p in ctx.pages), "both jobs opened at once"
+                try:
+                    tab.goto(u)
+                except Exception as exc:
+                    if "interrupted by another navigation" not in str(exc):
+                        raise
+                tab.wait_for_function("document.querySelector('input[name=name]') && document.querySelector('input[name=name]').value === 'Dana Levi'", timeout=30000)
+                tab.wait_for_timeout(1500)
+                assert len(posts) == ids.index(ids[urls.index(u)]), "something was sent before Eran pressed Submit"
+                tab.click("#btn-submit")
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    c = db.get_db()
+                    done = c.execute("SELECT outcome FROM device_attempts WHERE job_id=?", (ids[urls.index(u)],)).fetchone()
+                    c.close()
+                    if done:
+                        break
+                    ctx.pages[0].wait_for_timeout(500)
+                assert done and done["outcome"] == "sent", "job %s not reported" % u
+        finally:
+            ctx.close()
+    c = db.get_db()
+    st = [c.execute("SELECT status FROM jobs WHERE id=?", (j,)).fetchone()["status"] for j in ids]
+    q = [r["outcome"] for r in c.execute("SELECT outcome FROM device_queue WHERE job_id IN (?,?) ORDER BY job_id", ids).fetchall()]
+    c.close()
+    assert st == ["applied", "applied"] and q == ["sent", "sent"], (st, q)
+
+
+def _ae_mod():
+    import apply_engine
+    return apply_engine

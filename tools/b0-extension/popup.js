@@ -18,6 +18,27 @@ async function show() {
   $('tally').textContent = `${n('sent')} sent, ${n('blocked')} blocked, ${n('nothing_sent')} nothing sent, ${n('unknown')} unclear`;
   const d = await send({type: 'jobs'});
   if (!d || d.error) { if (d && d.error === 'unpaired') return show(); $('jobs').innerHTML = '<span class="err">Could not load your jobs.</span>'; return; }
+  // Apply all (B1.1): every job the extension can fill.
+  const ready = (d.jobs || []).filter(j => B0_SYSTEMS.includes(j.system));
+  const b = await send({type: 'batch', tick: true});
+  if (b && b.active) {
+    $('applyAll').textContent = 'Stop';
+    $('applyAll').onclick = async () => { await send({type: 'stopAll'}); show(); };
+    $('batchMsg').textContent = 'Running: ' + (b.done || 0) + ' of ' + (b.total || 0) + ' done' + (b.current ? ' · now ' + b.current : '');
+  } else {
+    $('applyAll').textContent = 'Apply all (' + ready.length + ')';
+    $('applyAll').disabled = !ready.length;
+    $('batchMsg').textContent = b && b.end === 'done' ? 'Last batch: ' + (b.done || 0) + ' done.' :
+                                b && b.end === 'paused' ? 'Paused by Job Hunter.' : '';
+    $('applyAll').onclick = async () => {
+      const r = await send({type: 'applyAll', jobIds: ready.map(j => j.id)});
+      if (r && r.error) { $('batchMsg').textContent = r.error; return; }
+      const sk = (r && r.skipped) || [];
+      $('batchMsg').textContent = (r.queued || []).length + ' queued' + (sk.length ? ', ' + sk.length + ' left out (' +
+        [...new Set(sk.map(x => x.reason))].join('; ') + ')' : '') + '.';
+      setTimeout(show, 1500);
+    };
+  }
   const list = (d.jobs || []).filter(j => $('all').checked || B0_SYSTEMS.includes(j.system));
   $('jobs').innerHTML = list.length ? '' : '<span class="muted">No approved Comeet, Lever or SmartRecruiters jobs. Approve some in the app, then press Apply now on each so Noa prepares the answers (SmartRecruiters cannot be prepared: its check stops the server first).</span>';
   for (const j of list) {
