@@ -6470,7 +6470,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": _err or "No cover letter"}, 404)
                 return
             if qs.get("format", [""])[0] != "pdf":
-                self.send_json({"letter": _letter, "short": _note, "note": _note})
+                # The owner, 2026-11-29: "the personal note is still really bad... for now -
+                # do not write the personal note." Off unless JH_PERSONAL_NOTE=1: the note box
+                # stays empty, next to the PDF and without one (note_box=false).
+                if os.environ.get("JH_PERSONAL_NOTE", "").strip() != "1":
+                    self.send_json({"letter": _letter, "short": "", "note": "", "note_box": False})
+                else:
+                    self.send_json({"letter": _letter, "short": _note, "note": _note, "note_box": True})
                 return
             _cvt, _nm, _contact = _tailor_inputs(_du["id"], _du)
             try:

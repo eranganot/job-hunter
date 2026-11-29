@@ -188,7 +188,8 @@
         }
         // The owner, 2026-11-23: "if you can't write anything useful - keep it empty".
         // Next to the PDF the note box gets the note or nothing.
-        for (const n of notes) { const t = pdf ? (cl.note || '') : cl.letter; if (t) JHFill.setNote(n, t); }
+        // 2026-11-29: Job Hunter can switch the note box off (note_box=false) - then it stays empty.
+        for (const n of notes) { const t = cl.note_box === false ? '' : pdf ? (cl.note || '') : cl.letter; if (t) JHFill.setNote(n, t); }
         letter = pdf ? ' + cover letter PDF' + (notes.length ? ' and its opening in the note' : '') : (notes.length ? ' + cover letter in the note' : '');
       } else letter = ' (no cover letter: ' + ((cl && cl.error) || 'not written') + ')';
     }
