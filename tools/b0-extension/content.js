@@ -3,7 +3,7 @@
 // site's answer and report it. Every attempt is reported once.
 (() => {
   const host = location.host;
-  const SYSTEM = /comeet/.test(host) ? 'Comeet' : /lever\.co/.test(host) ? 'Lever'
+  const SYSTEM = /comeet/.test(host) ? 'Comeet' : /lever\.co/.test(host) ? 'Lever' : /greenhouse\.io/.test(host) ? 'Greenhouse'
                : /smartrecruiters/.test(host) ? 'SmartRecruiters' : 'Other';
   const TOP = window === window.top;
   const ask = msg => new Promise(res => { try { chrome.runtime.sendMessage(msg, res); } catch (e) { res(null); } });

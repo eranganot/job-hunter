@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Hunter",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Fills and sends the job applications you approve in Job Hunter, from your own browser. You review every one first.",
   "permissions": [
     "storage",
@@ -15,7 +15,10 @@
     "https://comeet.co/*",
     "https://jobs.lever.co/*",
     "https://jobs.eu.lever.co/*",
-    "https://jobs.smartrecruiters.com/*"
+    "https://jobs.smartrecruiters.com/*",
+    "https://boards.greenhouse.io/*",
+    "https://job-boards.greenhouse.io/*",
+    "https://job-boards.eu.greenhouse.io/*"
   ],
   "background": {
     "service_worker": "bg.js"
@@ -38,7 +41,10 @@
         "https://comeet.co/*",
         "https://jobs.lever.co/*",
         "https://jobs.eu.lever.co/*",
-        "https://jobs.smartrecruiters.com/*"
+        "https://jobs.smartrecruiters.com/*",
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://job-boards.eu.greenhouse.io/*"
       ],
       "js": [
         "page.js"
@@ -55,7 +61,10 @@
         "https://comeet.co/*",
         "https://jobs.lever.co/*",
         "https://jobs.eu.lever.co/*",
-        "https://jobs.smartrecruiters.com/*"
+        "https://jobs.smartrecruiters.com/*",
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://job-boards.eu.greenhouse.io/*"
       ],
       "js": [
         "fill.js",

@@ -229,7 +229,7 @@ def record(user_id: int, data: dict) -> dict:
     return {"ok": True}
 
 
-LINK_SYSTEMS = ("Comeet", "Lever", "SmartRecruiters")
+LINK_SYSTEMS = ("Comeet", "Lever", "SmartRecruiters", "Greenhouse")
 
 
 def _page_meta(url: str) -> dict:

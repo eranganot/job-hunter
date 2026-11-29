@@ -19,7 +19,7 @@ def test_only_fillable_unsent_approved_jobs_are_queued(stack, users):
     import device as dev
     db = stack["db"]; uid = _user_id(db, "alice@example.test")
     ok = _job(db, uid, "https://jobs.lever.co/acme/x", company="Queue Co", title="PM One")
-    gh = _job(db, uid, "https://job-boards.greenhouse.io/acme/jobs", company="Queue Co", title="PM Two")
+    gh = _job(db, uid, "https://acme.wd1.myworkdayjobs.com/en-US/jobs/job", company="Queue Co", title="PM Two")
     new = _job(db, uid, "https://jobs.lever.co/acme/y", status="new", company="Queue Co", title="PM Three")
     # Wix and ServiceNow got the owner twice (2026-11-23): the same role, already applied.
     _job(db, uid, "https://www.comeet.com/jobs/dup", status="applied", company="Dup Ltd.", title="Head of Product")
