@@ -66,3 +66,30 @@ def test_the_jobs_list_says_which_jobs_the_extension_fills(stack, users):
     got = {j["id"]: j["ext_system"] for j in json.loads(body)["jobs"] if j["id"] in (lv, li)} if isinstance(json.loads(body), dict) \
         else {j["id"]: j["ext_system"] for j in json.loads(body) if j["id"] in (lv, li)}
     assert st == 200 and got == {lv: True, li: False}, got
+
+
+def test_the_server_engine_leaves_the_extensions_jobs_alone(stack, users, monkeypatch):
+    """One job, one sender (2026-11-29): a job the extension holds (queued or open in
+    a tab) is never started by the server engine as well."""
+    import json
+    import device as dev
+    app, db = stack["app"], stack["db"]
+    monkeypatch.setenv("APPLY_ENGINE_ENABLED", "1")
+    started = []
+    monkeypatch.setattr(app, "_apply_selected_bg", lambda uid, ids: started.append(list(ids)))
+    monkeypatch.setattr(app.entitlements, "can_auto_apply", lambda u: True)
+    uid = _user_id(db, "admin@example.test")
+    c = db.get_db()
+    c.execute("UPDATE users SET role='admin', email_verified_at='2026-01-01' WHERE id=?", (uid,))
+    c.commit(); c.close()
+    held = _job(db, uid, "https://job-boards.greenhouse.io/hold/jobs", company="Hold Co", title="PM Held")
+    free = _job(db, uid, "https://job-boards.greenhouse.io/free/jobs", company="Free Co", title="PM Free")
+    assert dev.queue_add(uid, [held])["queued"] == [held]
+    assert dev.in_batch(uid) == {held}
+    r = users["admin"].post_json("/api/jobs/apply-selected", {"ids": [held, free]})
+    assert r[0] == 200 and started == [[free]], (r, started)
+    dev.queue_clear(uid)
+    assert dev.in_batch(uid) == set()
+    # What the extension sent today is listed for the summaries, apart from the engine's sends.
+    assert dev.record(uid, {"job_id": free, "outcome": "sent", "pressed_by": "user"})["ok"]
+    assert [s["job_id"] for s in dev.sent_today(uid)][-1] == free
