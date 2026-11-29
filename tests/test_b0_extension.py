@@ -798,7 +798,8 @@ GH_JOB = "https://job-boards.greenhouse.io/acme-b1/jobs/777"
 GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventDefault(); fetch('/acme-b1/jobs/777/submit', {method: 'POST', body: JSON.stringify({
   first: document.getElementById('first_name').value, email: document.getElementById('email').value,
   cv: (document.getElementById('resume').files[0] || {}).name,
-  worked: document.querySelector('#c1').dataset.v || '', right: document.querySelector('#c2').dataset.v || ''})})
+  worked: document.querySelector('#c1').dataset.v || '', right: document.querySelector('#c2').dataset.v || '',
+  city: document.querySelector('#c3').dataset.v || ''})})
   .then(() => { document.body.innerHTML = '<h2>Thank you for applying.</h2>'; })">
 <label for="first_name">First Name*</label><input id="first_name" type="text">
 <label for="last_name">Last Name*</label><input id="last_name" type="text">
@@ -808,16 +809,27 @@ GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventD
   <div class="select__control" id="c1"><div class="sv">Select...</div><input id="q1" role="combobox" aria-expanded="false" type="text"></div></div>
 <div><label for="q2">Do you have the legal right to work in Israel?*</label>
   <div class="select__control" id="c2"><div class="sv">Select...</div><input id="q2" role="combobox" aria-expanded="false" type="text"></div></div>
+<div><label for="q3">Location (City)</label>
+  <div class="select__control" id="c3"><div class="sv">Select...</div><input id="q3" role="combobox" aria-expanded="false" type="text"></div></div>
 <button type="submit">Submit application</button></form>
 <script>
-for (const id of ['q1', 'q2']) {
+// Location is a search box: no options until something is typed (BigID's live form:
+// 0 options when read, "Tel Aviv, Israel" after typing).
+const OPTS = {q1: () => ['Yes', 'No'], q2: () => ['Yes', 'No'],
+              q3: () => document.getElementById('q3').value.trim() ? ['Tel Aviv, Israel'] : []};
+document.getElementById('q3').addEventListener('input', () => {
+  const lb = document.getElementById('react-select-q3-listbox'); if (!lb) return; lb.innerHTML = '';
+  for (const t of OPTS.q3()) { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t;
+    o.onclick = () => { const c = document.getElementById('c3'); c.querySelector('.sv').textContent = t; c.dataset.v = t; lb.remove(); }; lb.appendChild(o); }
+});
+for (const id of ['q1', 'q2', 'q3']) {
   const inp = document.getElementById(id), ctl = inp.closest('.select__control'); let down = false;
   ctl.addEventListener('mousedown', () => { down = true; });
   ctl.addEventListener('mouseup', () => {
     if (!down || document.activeElement !== inp) return; down = false;
     if (document.getElementById('react-select-' + id + '-listbox')) return;
     const lb = document.createElement('div'); lb.id = 'react-select-' + id + '-listbox'; lb.setAttribute('role', 'listbox');
-    for (const t of ['Yes', 'No']) { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t;
+    for (const t of OPTS[id]()) { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t;
       o.onclick = () => { ctl.querySelector('.sv').textContent = t; ctl.dataset.v = t; lb.remove(); }; lb.appendChild(o); }
     ctl.parentElement.appendChild(lb); inp.setAttribute('aria-expanded', 'true');
   });
@@ -839,8 +851,9 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
         if "ON BEHALF of the applicant" not in prompt:
             return {}
         qs = json.loads(prompt.split("Questions (JSON array): ", 1)[1].split("\n\nReturn ONLY", 1)[0])
-        return [{"selector": q["selector"], "value": "No" if "previously" in q["label"] else "Yes", "confidence": "high"}
-                for q in qs if "previously" in q["label"] or "legal right" in q["label"]]
+        return [{"selector": q["selector"], "value": "No" if "previously" in q["label"] else
+                 "Tel Aviv-Yafo" if "Location" in q["label"] else "Yes", "confidence": "high"}
+                for q in qs if "previously" in q["label"] or "legal right" in q["label"] or "Location" in q["label"]]
     monkeypatch.setattr(_ae, "_claude_json", fake)
     monkeypatch.setattr(_ae, "extract_applicant_data", lambda text, email, fallback_name="": {"email": email})
     import ratelimit
@@ -854,11 +867,58 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
         route.fulfill(status=200, content_type="text/html", body=GH_FORM)
 
     def eran(tab):
-        tab.wait_for_function("document.querySelector('#c1') && document.querySelector('#c1').dataset.v === 'No' && document.querySelector('#c2').dataset.v === 'Yes'", timeout=40000)
+        try:
+            tab.wait_for_function("document.querySelector('#c1') && document.querySelector('#c1').dataset.v === 'No' && document.querySelector('#c2').dataset.v === 'Yes' && document.querySelector('#c3').dataset.v === 'Tel Aviv, Israel'", timeout=40000)
+        except Exception:
+            c = stack["db"].get_db()
+            tr = [tuple(r) for r in c.execute("SELECT step, substr(data,1,300) FROM device_traces ORDER BY id DESC LIMIT 10").fetchall()]
+            c.close()
+            raise AssertionError("dropdowns not all answered: %s; trace %s" % (tab.evaluate("[...document.querySelectorAll('.select__control')].map(c => c.dataset.v || '')"), tr))
         tab.wait_for_function("document.getElementById('resume').files.length === 1", timeout=20000)
         tab.click("button[type=submit]")
 
     row, job = _run(stack, users, tmp_path, GH_JOB, "https://job-boards.greenhouse.io/**", gh, [], mode="A", as_eran=eran)
     assert row["outcome"] == "sent", row
     got = sent[0]
-    assert got["worked"] == "No" and got["right"] == "Yes" and got["cv"] and got["email"], got
+    assert got["worked"] == "No" and got["right"] == "Yes" and got["city"] == "Tel Aviv, Israel" and got["cv"] and got["email"], got
+
+
+# BigID, 2026-11-29: Greenhouse's form inside the company's own careers page. The
+# owner pressed Submit, the frame moved to its confirmation page, and nothing was
+# reported - only the top page's own confirmation was ever read.
+GH_EMBED_TOP = """<html><body><h1>Principal PM at Acme</h1>
+<iframe src="https://job-boards.greenhouse.io/embed/job_app?for=acme&token=88" style="width:800px;height:900px"></iframe></body></html>"""
+GH_EMBED_FORM = """<html><body><form method="post" action="/embed/job_app/confirmation?for=acme">
+<label for="first_name">First Name*</label><input id="first_name" name="first_name" type="text">
+<label for="email">Email*</label><input id="email" name="email" type="text">
+<label for="resume">Attach</label><input id="resume" name="resume" type="file">
+<button type="submit">Submit application</button></form></body></html>"""
+GH_EMBED_DONE = "<html><body><h2>Thank you for applying.</h2></body></html>"
+
+
+def test_b1_greenhouse_confirmation_inside_a_careers_page_frame_is_reported(stack, users, tmp_path):
+    import ratelimit
+    ratelimit.reset_all()
+
+    def site(route, request):
+        u = request.url
+        if "greenhouse.io" in u:
+            if request.method == "POST" or "/confirmation" in u:
+                return route.fulfill(status=200, content_type="text/html", body=GH_EMBED_DONE)
+            return route.fulfill(status=200, content_type="text/html", body=GH_EMBED_FORM)
+        route.fulfill(status=200, content_type="text/html", body=GH_EMBED_TOP)
+
+    def eran(tab):
+        f = None
+        for _ in range(80):
+            f = next((x for x in tab.frames if "greenhouse.io" in x.url), None)
+            if f and f.evaluate("document.getElementById('email') && document.getElementById('email').value.length > 0"):
+                break
+            tab.wait_for_timeout(500)
+        f.evaluate("document.querySelector('form').submit()")     # the frame moves to its confirmation page
+
+    row, job = _run(stack, users, tmp_path, "https://careers.acme-b1.com/job?gh_jid=88",
+                    ["https://careers.acme-b1.com/**", "https://job-boards.greenhouse.io/**"], site,
+                    [], mode="A", as_eran=eran, profile=None)
+    assert row["outcome"] == "sent" and row["pressed_by"] == "user", row
+    assert job["status"] == "applied"

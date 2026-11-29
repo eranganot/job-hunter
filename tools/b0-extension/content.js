@@ -121,13 +121,16 @@
     if (!task) return;
     // A page reached after Submit (Lever's /thanks, a thank-you page) - also when
     // the click on Submit was not seen, as long as this tab already filled a form.
-    if (TOP && !task.submittedAt && task.claimed && (/\/thanks/.test(location.pathname) || JHFill.confirmed())) {
+    // In any frame: Greenhouse's form inside a careers page (BigID, 2026-11-29) moves
+    // its own frame to /embed/job_app/confirmation and the top page never changes.
+    const after = /\/thanks|\/confirmation/.test(location.pathname) || JHFill.confirmed();
+    if (!task.submittedAt && task.claimed && after) {
       task.submittedAt = Date.now(); task.pressedBy = 'user';
     }
-    if (task.submittedAt && TOP) {
+    if (task.submittedAt && (TOP || after)) {
       submittedAt = task.submittedAt; pressedBy = task.pressedBy || 'user';
       await wait(1500);
-      if (JHFill.confirmed() || /\/thanks/.test(location.pathname)) { report('sent', 'page', 'Thank-you page: ' + location.pathname, {confirmed: true}); return; }
+      if (JHFill.confirmed() || /\/thanks|\/confirmation/.test(location.pathname)) { report('sent', 'page', 'Thank-you page: ' + location.pathname, {confirmed: true}); return; }
       watchAfterSubmit(); return;
     }
     // Lever: the form is on <posting>/apply.
