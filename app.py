@@ -6542,7 +6542,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/admin/device-code":
                 self.send_json({"code": _dev.new_code(user["id"]), "minutes": _dev.CODE_MINUTES})
             elif path == "/api/admin/device-trace":
-                self.send_json({"events": _dev.traces(user["id"])})
+                try:
+                    _tl = int(qs.get("limit", ["300"])[0])
+                    _tj = qs.get("job", [""])[0]
+                    _tj = int(_tj) if _tj else None
+                except ValueError:
+                    self.send_json({"error": "job and limit must be numbers"}, 400)
+                    return
+                self.send_json({"events": _dev.traces(user["id"], _tl, _tj)})
             else:
                 self.send_json({"attempts": _dev.attempts(user["id"])})
             return

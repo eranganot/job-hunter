@@ -284,6 +284,18 @@ def test_the_extension_trace_is_kept_for_the_admin_to_read(stack, users):
     ev = json.loads(body)["events"]
     assert st == 200 and ev[0]["step"] == "pick-miss" and ev[0]["data"]["want"] == "tel aviv" and ev[0]["version"] == "0.6.1"
     assert users["a"].get("/api/admin/device-trace")[0] == 403
+    # 2026-11-29: a Nagish tab logged every 3 s and pushed every other job's
+    # events out of the newest-300 view. ?job= reads one job's events alone.
+    for job, step in ((7, "keep-me"), (8, "flood"), (8, "flood"), (8, "flood")):
+        c = http.client.HTTPConnection("127.0.0.1", stack["port"], timeout=30)
+        c.request("POST", "/api/device/trace", body=json.dumps({"job_id": job, "url": "https://x", "top": True, "version": "t",
+                  "events": [{"step": step, "data": {}}]}), headers=dict(auth, **{"Content-Type": "application/json"}))
+        assert c.getresponse().status == 200
+    st, _h, body = users["admin"].get("/api/admin/device-trace?job=7")
+    assert st == 200 and [e["step"] for e in json.loads(body)["events"]] == ["keep-me"]
+    st, _h, body = users["admin"].get("/api/admin/device-trace?limit=2")
+    assert len(json.loads(body)["events"]) == 2
+    assert users["admin"].get("/api/admin/device-trace?job=x")[0] == 400
 
 
 def test_the_answerer_gets_years_of_experience_and_today(stack, users, monkeypatch):
@@ -363,3 +375,4 @@ def test_note_hook_may_not_copy_the_posting_and_the_note_is_never_cut_mid_word()
     note = ai_analysis.write_note(job, {"cv_summary": ""}, "k", cv_text="DAZN TLV retention 36%", name="Eran",
                                   llm=lambda p: json.dumps(long))
     assert note == "Getting a dealer's sales team to act on what the data tells them is the part I'd want to work on. At DAZN TLV retention went up 36%.", note
+

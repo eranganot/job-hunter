@@ -343,11 +343,19 @@ def add_trace(user_id: int, data: dict) -> None:
         conn.close()
 
 
-def traces(user_id: int, limit: int = 300) -> list:
+def traces(user_id: int, limit: int = 300, job_id: int | None = None) -> list:
+    """Newest trace events first. job_id narrows to one job, so a page that
+    floods the log (Nagish, 2026-11-29) can't hide another job's events."""
+    limit = max(1, min(int(limit or 300), 2000))
     conn = database.get_db()
     try:
-        rows = conn.execute("SELECT job_id, url, top, version, step, data, created_at FROM device_traces "
-                            "WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit)).fetchall()
+        if job_id is not None:
+            rows = conn.execute("SELECT job_id, url, top, version, step, data, created_at FROM device_traces "
+                                "WHERE user_id=? AND job_id=? ORDER BY id DESC LIMIT ?",
+                                (user_id, job_id, limit)).fetchall()
+        else:
+            rows = conn.execute("SELECT job_id, url, top, version, step, data, created_at FROM device_traces "
+                                "WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit)).fetchall()
     finally:
         conn.close()
     out = []
