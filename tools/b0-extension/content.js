@@ -163,7 +163,7 @@
     banner('Filling ' + (task.prepared || []).length + ' prepared answers…');
     trace('form', {system: SYSTEM, fields: JHFill.fields().length, prepared: (task.prepared || []).length,
                    applicant: Object.keys(task.applicant || {}).filter(k => (task.applicant || {})[k])});
-    const res = JHFill.fill(task.prepared || []);
+    const res = JHFill.fill(task.prepared || [], {basicsOnly: true});
     const basicsOpts = {localPhone: SYSTEM === 'SmartRecruiters'};
     let basics = JHFill.fillBasics(task.applicant, basicsOpts);
     trace('basics', {filled: basics});
@@ -171,7 +171,7 @@
     const file = await ask({type: 'cv', jobId: task.jobId});
     if (file && file.b64) cv = JHFill.attachFile(file.b64, file.name, file.mime);
     await wait(1500);
-    JHFill.fill(task.prepared || []);                     // Comeet shows its questions once the CV is in
+    JHFill.fill(task.prepared || [], {basicsOnly: true});                     // Comeet shows its questions once the CV is in
     basics += JHFill.fillBasics(task.applicant, basicsOpts);  // and its contact fields
     // The cover letter (the owner, 2026-11-22): as a PDF where the form takes a file,
     // and in the note box - its opening paragraph next to the PDF, the whole letter without one.
@@ -194,8 +194,8 @@
     }
     // The questions nothing covered yet, answered by Job Hunter (saved answers,
     // standing instructions, the model) - the same rules as the apply engine.
-    async function answerRound() {
-      const qs = await JHFill.questions();
+    async function answerRound(first) {
+      const qs = await JHFill.questions({all: !!first});
       trace('questions', qs.map(q => ({label: q.label.slice(0, 80), type: q.type, options: q.options.length, required: q.required})));
       if (!qs.length) return {n: 0, unsure: JHFill.unlabeled() ? [JHFill.unlabeled() + ' Yes/No question(s) I could not read'] : []};
       banner('Answering ' + qs.length + ' question' + (qs.length > 1 ? 's' : '') + '…');
@@ -211,7 +211,7 @@
                            .concat(blind ? [blind + ' Yes/No question' + (blind > 1 ? 's' : '') + ' I could not read'] : [])
                            .concat(((r && r.drafts) || []).map(l => 'check: ' + l))};
     }
-    const q1 = await answerRound();
+    const q1 = await answerRound(true);
     // Press the step's "Next" once it is filled; the next step is filled by the watcher.
     let nextPressed = null;
     async function pressNext() {
