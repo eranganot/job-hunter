@@ -327,7 +327,18 @@ _PRIVACY = f"""
 <h2>11. Changes to this policy</h2>
 <p>If we make a significant change, we will tell you by email or in the app before it takes effect. The date at the top shows the current version.</p>
 
-<h2>12. Contact</h2>
+<h2>12. The Job Hunter browser extension</h2>
+<p>Added 29 November 2026. The extension is optional and works in Chrome and in Dia. You install it yourself and connect it to your Job Hunter account with a one-time code.</p>
+<ul>
+  <li><b>Where it works:</b> only on the application pages of the form systems it supports (Comeet, Lever, SmartRecruiters) and on job-hunter.work. It does not read any other page, your browsing history, your passwords or your other tabs.</li>
+  <li><b>What it does there:</b> when you open a job from the extension, it reads the form's questions, fills in your details, your CV, your cover letter and the answers Job Hunter prepares, and presses Submit only when you have told it to. It sends that application to the employer from your own browser.</li>
+  <li><b>What it sends to us:</b> the form's questions (so Job Hunter can answer them), what it filled and what the site answered (sent, refused, or no clear answer), and a step-by-step log of the attempt, kept so a failure can be fixed. We keep the newest 2,000 log steps per account and the record of each application with the job.</li>
+  <li><b>What it keeps on your device:</b> the connection token, the Job Hunter address and your Run A/Run B choice, in the extension's own storage. Disconnecting removes the token; removing the extension removes everything.</li>
+  <li><b>Who else gets it:</b> the employer you apply to, through their own form. Nobody else. The extension shows no ads and we do not sell or share what it handles.</li>
+</ul>
+<p>The extension follows the Chrome Web Store User Data Policy, including its Limited Use requirements: what it handles is used only to fill and send the applications you start, and never for advertising.</p>
+
+<h2>13. Contact</h2>
 <p>{OPERATOR}, {OPERATOR_PLACE}. Email: <a href="mailto:{CONTACT}">{CONTACT}</a>.</p>
 """
 

@@ -6,7 +6,7 @@ async function show() {
   const c = Object.assign({server: 'https://job-hunter.work', token: '', mode: 'A'},
     await chrome.storage.local.get(['server', 'token', 'mode']));
   $('server').value = c.server;
-  $('codeLink').href = c.server.replace(/\/$/, '') + '/api/admin/device-code';
+  $('codeLink').href = c.server.replace(/\/$/, '') + '/api/device/code';
   $('pair').hidden = !!c.token; $('main').hidden = !c.token;
   if (!c.token) return;
   for (const r of document.querySelectorAll('input[name=mode]')) {

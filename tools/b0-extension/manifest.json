@@ -1,15 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "Job Hunter - B0 test",
-  "version": "0.7.5",
-  "description": "Plan B test B0: fills the answers Job Hunter prepared and sends the application from your own Chrome. Owner-only test build.",
+  "name": "Job Hunter",
+  "version": "0.8.0",
+  "description": "Fills and sends the job applications you approve in Job Hunter, from your own browser. You review every one first.",
   "permissions": [
     "storage",
     "activeTab"
   ],
   "host_permissions": [
     "https://job-hunter.work/*",
-    "https://web-production-192b7.up.railway.app/*",
     "https://*.comeet.com/*",
     "https://comeet.com/*",
     "https://*.comeet.co/*",
@@ -23,7 +22,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Job Hunter B0",
+    "default_title": "Job Hunter",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

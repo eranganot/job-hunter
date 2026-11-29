@@ -28,7 +28,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const tabId = sender.tab && sender.tab.id;
     if (msg.type === 'pair') {
       await chrome.storage.local.set({server: msg.server || DEFAULT_SERVER});
-      const r = await api('/api/device/pair', {method: 'POST', body: JSON.stringify({code: msg.code, label: 'Chrome (B0)'})});
+      const r = await api('/api/device/pair', {method: 'POST', body: JSON.stringify({code: msg.code, label: 'Job Hunter extension'})});
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.token) { await chrome.storage.local.set({token: d.token}); return reply({ok: true}); }
       return reply({ok: false, error: d.error || ('HTTP ' + r.status)});

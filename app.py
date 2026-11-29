@@ -6531,6 +6531,17 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_data)
             return
+        if path == "/api/device/code":
+            # B1.0: a pairing code for any account allowed a device (device.allowed).
+            user = self.require_auth()
+            if not user:
+                return
+            import device as _dev
+            if not _dev.allowed(user):
+                self.send_json({"error": "The extension is not open to your account yet."}, 403)
+                return
+            self.send_json({"code": _dev.new_code(user["id"]), "minutes": _dev.CODE_MINUTES})
+            return
         if path in ("/api/admin/device-code", "/api/admin/device-attempts", "/api/admin/device-trace"):
             user = self.require_auth()
             if not user:
