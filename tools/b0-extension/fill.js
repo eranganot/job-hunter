@@ -196,7 +196,10 @@
     const want = norm(String(value));
     const find = () => { const o = ghOptions(el);
       return o.find(x => norm(x.textContent) === want) || o.find(x => norm(x.textContent).startsWith(want)) ||
-             o.find(x => want.startsWith(norm(x.textContent)) && norm(x.textContent)); };
+             o.find(x => want.startsWith(norm(x.textContent)) && norm(x.textContent)) ||
+             // "Tel Aviv-Yafo" for "Tel Aviv, Israel" (BigID's Location, 2026-11-29): the same first two words.
+             o.find(x => { const w = t => norm(t).split(/[^a-z0-9\u0590-\u05ff]+/).filter(Boolean), a = w(x.textContent), b = w(want);
+                           return a.length > 1 && b.length > 1 && a.slice(0, 2).join(' ') === b.slice(0, 2).join(' '); }); };
     await ghOpen(el);
     let o = find();
     for (let i = 0; !o && i < 12; i++) {                 // a searchable list (Country, Location): type to narrow it
