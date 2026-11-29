@@ -94,7 +94,10 @@ def test_migration_39_switches_every_non_admin_off(stack):
 def test_users_are_shown_no_auto_apply_control():
     src = open(os.path.join(os.path.dirname(__file__), "..", "web", "src", "App.tsx"), encoding="utf-8").read()
     assert '{canAutoApply && <Field label="Auto-apply time"' in src
-    assert "{canAutoApply && <RouteBadge job={job} />}" in src
+    # B1.3 (2026-11-29): a user with the extension in the browser sees only its own
+    # "One-click apply" tag; the engine's auto-apply tags stay admin-only.
+    assert "{(canAutoApply || ext) && <RouteBadge job={job} ext={ext} admin={canAutoApply} />}" in src
+    assert "if (ext && !admin) return null;" in src
     assert "{canAutoApply && <div className={`p-3.5 rounded-xl border" in src
 
 

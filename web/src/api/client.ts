@@ -32,6 +32,7 @@ export type ApiJob = {
   source_url?: string | null;
   link_penalty?: number | null;
   apply_route?: string | null;
+  ext_system?: boolean;
   apply_status?: string | null;
   // Where the application got to AFTER it was sent. A separate column from
   // apply_status on purpose: one records that we submitted, the other what
@@ -78,6 +79,8 @@ export type UiJob = {
   linkPenalty: number;
   /** apply_engine.apply_route(url): auto | prepare | site | account | board | none. */
   applyRoute: string;
+  /** B1.3: Comeet, Lever, SmartRecruiters or Greenhouse - the extension fills it. */
+  extSystem: boolean;
   verified: boolean;
   timeAgo: string;
   status: string;
@@ -268,6 +271,8 @@ export const api = {
   applyNow: (id: number) => request(`/api/jobs/${id}/apply-now`, "POST", {}),
   applySelected: (ids: number[]) => request<{ started: number; skipped: number; max: number }>(`/api/jobs/apply-selected`, "POST", { ids }),
   markApplied: (id: number) => request(`/api/jobs/${id}/applied`, "POST", { notes: "Marked applied manually" }),
+  /** B1.3: a one-time code that connects the browser extension to this account. */
+  deviceCode: () => request<{ code: string; minutes: number }>("/api/device/code", "GET"),
   later: (id: number) => request(`/api/jobs/${id}/later`, "POST", {}),
   // Puts a job back in the review queue and clears every apply field. Also the
   // way to undo a bulk-marked "applied" that was never applied to.
@@ -457,6 +462,7 @@ export function toUiJob(j: ApiJob): UiJob {
     sourceUrl: j.source_url || "",
     linkPenalty: j.link_penalty ?? 0,
     applyRoute: j.apply_route || "",
+    extSystem: !!j.ext_system,
     verified: j.url_verified === 1,
     timeAgo: timeAgo(j.found_date),
     status: j.status,

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Hunter",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "description": "Fills and sends the job applications you approve in Job Hunter, from your own browser. You review every one first.",
   "permissions": [
     "storage",
@@ -71,6 +71,15 @@
         "content.js"
       ],
       "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://job-hunter.work/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
       "run_at": "document_idle"
     }
   ],

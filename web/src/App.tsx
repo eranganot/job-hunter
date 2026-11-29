@@ -1008,9 +1008,13 @@ function LinkBadge({ job }: { job: UiJob }) {
    say which one can be relevant to the auto-apply and which one I have to do
    manually".) From apply_engine.apply_route on the server - the URL alone. */
 export const AUTO_ROUTES = new Set(["auto", "site"]);
-function RouteBadge({ job }: { job: UiJob }) {
+function RouteBadge({ job, ext, admin }: { job: UiJob; ext?: ExtState | null; admin?: boolean }) {
   const r = job.applyRoute;
   const pill = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border";
+  // B1.3: with the extension in this browser, its four form systems are one click away.
+  if (ext && job.extSystem) return <span className={`${pill} bg-emerald-900/40 border-emerald-700 text-emerald-300`}
+    title="The Job Hunter extension fills this form in your browser; you check it and press Submit."><Zap className="w-3 h-3" />One-click apply</span>;
+  if (ext && !admin) return null;          // the engine's own tags stay admin-only
   // 2026-11-22 (option C): the engine presses Submit only on the systems that
   // have earned it (Greenhouse); everywhere else it fills the form and you send it.
   if (r === "prepare") return <span className={`${pill} bg-sky-900/30 border-sky-800 text-sky-300`}
@@ -1254,6 +1258,87 @@ function LockedMatchesCard({ locked, me, compact }: { locked: LockedMatches | nu
   );
 }
 
+
+/* B1.3 (2026-11-29): the Job Hunter extension, when it is installed in this browser.
+   Its bridge script (tools/b0-extension/bridge.js) marks the page and answers
+   window messages; nothing here talks to the extension any other way. */
+type ExtState = { version: string; paired: boolean };
+function readExt(): ExtState | null {
+  const d = document.documentElement.dataset;
+  return d.jhExt ? { version: d.jhExt, paired: d.jhExtPaired === "1" } : null;
+}
+function extRequest(msg: Record<string, unknown>, kind: string, ms = 15000): Promise<any> {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { window.removeEventListener("message", on); resolve(null); }, ms);
+    function on(e: MessageEvent) {
+      const d: any = e.data;
+      if (e.source !== window || !d || !d.__jhExt || d.kind !== kind) return;
+      clearTimeout(t); window.removeEventListener("message", on); resolve(d);
+    }
+    window.addEventListener("message", on);
+    window.postMessage({ __jhApp: msg.__jhApp, ...msg }, window.location.origin);
+  });
+}
+function useExtension(): ExtState | null {
+  const [ext, setExt] = useState<ExtState | null>(() => readExt());
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const d: any = e.data;
+      if (e.source === window && d && d.__jhExt && d.kind === "ready") setExt({ version: d.version, paired: !!d.paired });
+    };
+    window.addEventListener("message", on);
+    window.postMessage({ __jhApp: "ping" }, window.location.origin);
+    return () => window.removeEventListener("message", on);
+  }, []);
+  return ext;
+}
+
+function ExtApplyAll({ ext, jobs, onReload }: { ext: ExtState; jobs: UiJob[]; onReload?: () => void }) {
+  const ids = jobs.filter((j) => j.extSystem).map((j) => j.id);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const connect = async () => {
+    setBusy(true); setMsg("");
+    try {
+      const { code } = await api.deviceCode();
+      const r = await extRequest({ __jhApp: "pair", code }, "paired");
+      setMsg(r && r.ok ? "Connected." : (r && r.error) || "The extension did not answer.");
+    } catch (e: any) { setMsg(e?.message || "Could not connect."); }
+    finally { setBusy(false); }
+  };
+  const applyAll = async () => {
+    setBusy(true); setMsg("");
+    const r = await extRequest({ __jhApp: "applyAll", ids }, "applyAll");
+    const res = r && r.result;
+    if (!res || res.error) setMsg((res && res.error) || "The extension did not answer.");
+    else {
+      const skipped = res.skipped || [];
+      setMsg(`${(res.queued || []).length} queued - a window opens with the first one. Check each form and send it yourself.` +
+             (skipped.length ? ` ${skipped.length} left out (${Array.from(new Set(skipped.map((s: any) => s.reason))).join("; ")}).` : ""));
+      if (onReload) setTimeout(onReload, 1500);
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="rounded-xl border border-emerald-800 bg-emerald-900/20 p-3 space-y-1.5">
+      {ext.paired
+        ? <button onClick={applyAll} disabled={busy || !ids.length}
+                  className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-medium flex items-center gap-1.5 disabled:opacity-60">
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}Apply all with the extension ({ids.length})
+          </button>
+        : <button onClick={connect} disabled={busy}
+                  className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-medium disabled:opacity-60">
+            {busy ? "Connecting…" : "Connect the extension"}
+          </button>}
+      <p className="text-xs text-gray-400">
+        {ext.paired ? "One job at a time in its own window. Nothing is sent until you press Submit." : "One click links the extension in this browser to your account."}
+        {" "}Extension {ext.version}.
+      </p>
+      {msg && <p className="text-xs text-emerald-200">{msg}</p>}
+    </div>
+  );
+}
+
 function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: any) {
   const bulk = useBulk(jobs, onReload);
   const [checking, setChecking] = useState(false);
@@ -1264,6 +1349,7 @@ function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: 
   // the server refuses it anyway (403 not_entitled): the screen decides what to
   // show, the server decides what happens.
   const canAutoApply = mayAutoApply(me);
+  const ext = useExtension();
   const autoIds = jobs.filter((j: UiJob) => AUTO_ROUTES.has(j.applyRoute)).map((j: UiJob) => j.id);
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState("");
@@ -1323,6 +1409,7 @@ function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: 
           </button>
         )}
       </div>
+      {ext && jobs.length > 0 && <ExtApplyAll ext={ext} jobs={jobs} onReload={onReload} />}
       {checkMsg && <p className="text-xs text-gray-400 -mt-1">{checkMsg}</p>}
       {applyMsg && <p className="text-xs text-gray-400 -mt-1">{applyMsg}</p>}
       {!jobs.length
@@ -1331,8 +1418,11 @@ function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: 
             {/* Only Pass here: these are already approved, so a bulk "approve"
                 would be a button that does nothing. */}
             <p className="text-xs text-gray-400">
-              <span className="text-emerald-300 font-medium">{autoIds.length} can auto-apply</span>
-              {" · "}{jobs.length - autoIds.length} to apply yourself
+              {ext
+                ? <><span className="text-emerald-300 font-medium">{jobs.filter((j: UiJob) => j.extSystem).length} one-click with the extension</span>
+                    {" · "}{jobs.filter((j: UiJob) => !j.extSystem).length} to apply yourself</>
+                : <><span className="text-emerald-300 font-medium">{autoIds.length} can auto-apply</span>
+                    {" · "}{jobs.length - autoIds.length} to apply yourself</>}
               {autoIds.length > 0 && <button onClick={() => bulk.only(autoIds)} className="ml-2 text-indigo-300 hover:text-indigo-200">Select the auto-apply ones</button>}
             </p>
             <BulkBar count={bulk.count} total={bulk.total} onAll={bulk.all} onClear={bulk.clear} busy={bulk.busy || sending} msg={sendMsg || bulk.msg}
@@ -1340,7 +1430,7 @@ function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: 
                        ...(canAutoApply && me?.auto_apply_live ? [[sending ? "Sending…" : "Auto-apply selected", applySelected, "bg-indigo-600 hover:bg-indigo-700 text-white"]] : []),
                        ["Remove from queue", bulk.run("reject", "Removed"), "bg-red-600/80 hover:bg-red-600 text-white"]]} />
             <div className="space-y-2">{jobs.map((job: UiJob, i: number) => (
-              <QueueJobCard canAutoApply={canAutoApply} key={job.id} job={job} rank={i + 1} onSelect={onSelectJob}
+              <QueueJobCard canAutoApply={canAutoApply} ext={ext} key={job.id} job={job} rank={i + 1} onSelect={onSelectJob}
                             onMarkApplied={onMarkApplied} onRemove={onRemove}
                             selected={bulk.sel.has(job.id)} onToggle={bulk.toggle} />
             ))}</div>
@@ -1349,7 +1439,7 @@ function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: 
   );
 }
 
-function QueueJobCard({ job, rank, onSelect, onMarkApplied, onRemove, selected, onToggle, canAutoApply }: any) {
+function QueueJobCard({ job, rank, onSelect, onMarkApplied, onRemove, selected, onToggle, canAutoApply, ext }: any) {
   return (
     <div className={`bg-gray-800 rounded-xl border overflow-hidden ${selected ? "border-indigo-500" : "border-gray-700"}`}>
       <div className="flex items-start gap-3 p-3.5 hover:bg-gray-700/30 cursor-pointer" onClick={() => onSelect(job)}>
@@ -1369,7 +1459,7 @@ function QueueJobCard({ job, rank, onSelect, onMarkApplied, onRemove, selected, 
             <span className="text-sm text-gray-400 truncate">{job.company}</span>
             {job.location && <span className="text-xs text-gray-400 truncate">{job.location}</span>}
           </div>
-          <div className="flex items-center gap-2 mt-1 flex-wrap">{canAutoApply && <RouteBadge job={job} />}{!(["board", "account"].includes(job.applyRoute) && (!job.applyStatus || job.applyStatus === "queued")) && <ApplyBadge job={job} />}<FeedbackBadge job={job} />{job.applyRoute !== "board" && <LinkBadge job={job} />}</div>
+          <div className="flex items-center gap-2 mt-1 flex-wrap">{(canAutoApply || ext) && <RouteBadge job={job} ext={ext} admin={canAutoApply} />}{!(["board", "account"].includes(job.applyRoute) && (!job.applyStatus || job.applyStatus === "queued")) && <ApplyBadge job={job} />}<FeedbackBadge job={job} />{job.applyRoute !== "board" && <LinkBadge job={job} />}</div>
           {job.applyStatus === "manual_required" && <p className="text-xs text-amber-200/90 mt-1 line-clamp-2">{manualReason(job)}</p>}
           {/* Written by the scorer and shown on the swipe card, then dropped the
               moment a job reached the queue - which is where the decision to

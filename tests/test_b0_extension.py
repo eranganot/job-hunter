@@ -922,3 +922,77 @@ def test_b1_greenhouse_confirmation_inside_a_careers_page_frame_is_reported(stac
                     [], mode="A", as_eran=eran, profile=None)
     assert row["outcome"] == "sent" and row["pressed_by"] == "user", row
     assert job["status"] == "applied"
+
+
+def test_b1_3_the_app_page_sees_the_extension_and_starts_apply_all(stack, users, tmp_path):
+    """B1.3 (2026-11-29): job-hunter.work/app knows the extension is installed and
+    paired (bridge.js) and its Apply all button starts the extension's batch."""
+    import ratelimit
+    ratelimit.reset_all()
+    db = stack["db"]
+    uid = _user_id(db, "admin@example.test")
+    conn = db.get_db()
+    conn.execute("UPDATE jobs SET status='passed' WHERE user_id=? AND status='approved'", (uid,))
+    conn.commit(); conn.close()
+    url = "https://jobs.lever.co/acme-b13/6101"
+    jid = _new_job(db, uid, title="Bridge PM", company="Bridge Co")
+    c = db.get_db()
+    c.execute("UPDATE jobs SET status='approved', url=? WHERE id=?", (url, jid))
+    c.commit(); c.close()
+    app_page = "<html><body><h1>Job Hunter</h1></body></html>"
+
+    def routes(route, request):
+        u = request.url
+        if "job-hunter.work" in u:
+            return route.fulfill(status=200, content_type="text/html", body=app_page)
+        if request.method == "POST":
+            return route.fulfill(status=302, headers={"Location": url + "/thanks"})
+        body = THANKS if u.endswith("/thanks") else APPLY if u.endswith("/apply") else POSTING
+        route.fulfill(status=200, content_type="text/html", body=body)
+
+    code = json.loads(users["admin"].get("/api/admin/device-code")[2])["code"]
+    ext = tempfile.mkdtemp()
+    shutil.copytree(EXT, ext, dirs_exist_ok=True)
+    m = json.load(open(os.path.join(ext, "manifest.json")))
+    m["host_permissions"].append("http://127.0.0.1/*")
+    json.dump(m, open(os.path.join(ext, "manifest.json"), "w"))
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(
+            tempfile.mkdtemp(), executable_path=CHROME, headless=False,
+            args=["--headless=new", "--no-sandbox", f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+        try:
+            ctx.route("https://job-hunter.work/**", routes)
+            ctx.route("https://jobs.lever.co/**", routes)
+            try:
+                sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+            except Exception:
+                pytest.skip("this Chrome does not load unpacked extensions")
+            ext_id = sw.url.split("/")[2]
+            popup = ctx.new_page()
+            popup.goto(f"chrome-extension://{ext_id}/popup.html")
+            popup.click("summary")
+            popup.fill("#server", "http://127.0.0.1:%d" % stack["port"])
+            popup.fill("#code", code)
+            popup.click("#pairBtn")
+            popup.wait_for_selector("#main:not([hidden])")
+            app = ctx.new_page()
+            app.goto("https://job-hunter.work/app")
+            app.wait_for_function("document.documentElement.dataset.jhExtPaired === '1'", timeout=15000)
+            res = app.evaluate("""ids => new Promise(res => {
+                window.addEventListener('message', e => { if (e.data && e.data.__jhExt && e.data.kind === 'applyAll') res(e.data.result); });
+                window.postMessage({__jhApp: 'applyAll', ids}, location.origin); })""", [jid])
+            assert res["queued"] == [jid], res
+            tab = None
+            for _ in range(120):
+                tab = next((p for p in ctx.pages if "6101" in p.url), None)
+                if tab:
+                    break
+                ctx.pages[0].wait_for_timeout(250)
+            assert tab, "Apply all from the app opened no job"
+            # A message from another origin is ignored.
+            assert app.evaluate("""() => new Promise(res => { let got = false;
+                window.addEventListener('message', e => { if (e.data && e.data.__jhExt && e.data.kind === 'applyAll') got = true; });
+                const f = document.createElement('iframe'); f.srcdoc = "<script>parent.postMessage({__jhApp:'applyAll', ids:[1]}, '*')<\\/script>";
+                document.body.appendChild(f); setTimeout(() => res(got), 1500); })""") is False
+        finally:
+            ctx.close()
