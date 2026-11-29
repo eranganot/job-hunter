@@ -42,6 +42,10 @@ _Done since the last update: `APPLY_ENGINE_ENABLED=1` (admin only, 2026-11-09); 
 | Suggested job titles at setup, beyond the ones read from the CV (#9) | P3 | Week 2-3 |
 | Tailored CV in the user's own design, not Noa's clean layout (#5) | P3 | Backlog |
 | Enforce the CSP (report-only since #212); decide on Cloudflare Insights first | P2 | After test week |
+| **SEO 1** Hebrew landing page (`/he`) with `hreflang` both ways; the audience searches in Hebrew and the landing is English only (owner, 29 Nov) | P2 | Week 2-3 |
+| **SEO 2** A public page per job family built from Noa's picks ("Product Manager jobs in Israel - picked this week"), refreshed weekly, in the sitemap: the searches a new site can win | P2 | Week 2-3 |
+| **SEO 3** Titles and meta descriptions written for real searches (role + Israel, Hebrew and English) on the landing and the family pages | P3 | Week 2-3 |
+| **SEO 4** Structured data (JSON-LD `Organization` + `WebApplication`: name, logo, what it is) for the brand result. Baseline 29 Nov: 7 pages indexed, sitemap read OK, 4 search clicks in 5 days | P3 | Week 2-3 |
 | "Add job by link" and the link checker: refuse internal addresses (SSRF hardening; no user-driven path found in C13) | P2 | Week 2 |
 
 ## Steps — status
