@@ -297,6 +297,10 @@
       await pressForMeImpl();
     } else if (task.mode === 'B') {
       banner(line + ' Nothing was prepared for this job: fill the form, then press "Submit for me".', 'ready');
+    } else if (task.batch) {
+      // Apply all, review mode: Eran checks each form, then sends it or closes the tab to skip it.
+      banner('Apply all, ' + task.batch.n + ' of ' + task.batch.total + '. ' + line +
+             ' Check it, then press Submit or "Submit for me". Close this tab to skip this job.', 'ready');
     } else {
       banner(line + ' Check the form and press Submit yourself.');
     }

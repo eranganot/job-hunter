@@ -46,12 +46,28 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'start') {
       const c = await cfg();
       const tab = await chrome.tabs.create({url: msg.job.url, active: true});
-      const t = await tasks();
-      t[tab.id] = {jobId: msg.job.id, prepared: msg.job.prepared || [], system: msg.job.system,
-                   applicant: msg.applicant || {},
-                   mode: c.mode, claimed: false, submittedAt: 0, reported: false};
-      await saveTasks(t);
+      await addTask(tab.id, msg.job, msg.applicant, c.mode, false);
       return reply({ok: true});
+    }
+    if (msg.type === 'applyAll') {
+      const r = await api('/api/device/queue', {method: 'POST', body: JSON.stringify({job_ids: msg.jobIds || []})});
+      if (r.status === 401) { await chrome.storage.local.remove('token'); return reply({error: 'unpaired'}); }
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return reply({error: d.error || ('HTTP ' + r.status)});
+      if ((d.queued || []).length) {
+        const b = (await batchGet()) || {};
+        await batchSet({active: true, windowId: b.active ? b.windowId : null, tabId: b.active ? b.tabId : null,
+                        done: b.active ? (b.done || 0) : 0, total: (b.active ? (b.done || 0) : 0) + d.queued.length});
+        runNext();
+      }
+      return reply(d);
+    }
+    if (msg.type === 'batch') { if (msg.tick) await runNext(); return reply(await batchGet()); }
+    if (msg.type === 'stopAll') {
+      await api('/api/device/queue/stop', {method: 'POST', body: '{}'}).catch(() => null);
+      const b = (await batchGet()) || {};
+      await batchSet(Object.assign(b, {active: false, end: 'stopped'}));
+      return reply(true);
     }
     const t = await tasks();
     const task = tabId != null ? t[tabId] : null;
@@ -108,6 +124,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const log = (await chrome.storage.local.get('log')).log || [];
       log.unshift(Object.assign({at: new Date().toISOString(), http: r.status}, msg.attempt));
       await chrome.storage.local.set({log: log.slice(0, 100)});
+      // Apply all: this job's turn is over - close its tab after a moment and open the next.
+      const b = await batchGet();
+      if (b && b.active && b.tabId === tabId) {
+        b.tabId = null; b.done = (b.done || 0) + 1; await batchSet(b);
+        setTimeout(async () => { try { await chrome.tabs.remove(tabId); } catch (e) {} runNext(); }, 4000);
+      }
       return reply(r.ok);
     }
     reply(null);
@@ -117,5 +139,56 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 chrome.tabs.onRemoved.addListener(async tabId => {
   const t = await tasks();
-  if (t[tabId]) { delete t[tabId]; await saveTasks(t); }
+  const task = t[tabId];
+  if (task) { delete t[tabId]; await saveTasks(t); }
+  // Apply all: closing the current job's tab before it was reported skips that job.
+  const b = await batchGet();
+  if (b && b.active && b.tabId === tabId) {
+    if (task && !task.reported) {
+      await api('/api/device/queue/done', {method: 'POST', body: JSON.stringify({job_id: task.jobId, outcome: 'skipped by you'})}).catch(() => null);
+    }
+    b.tabId = null; b.done = (b.done || 0) + 1; await batchSet(b);
+    runNext();
+  }
 });
+
+// ── Apply all (B1.1, 2026-11-29) ──
+// One job at a time in the batch's own window. Review mode: every form is filled
+// and waits for Eran's Submit (Gate B, "confident mode", is not passed yet). The
+// batch state lives in storage: Chrome stops an idle service worker, and the next
+// event (a report, a closed tab, the popup) carries the batch on.
+const batchGet = async () => (await chrome.storage.local.get('batch')).batch || null;
+const batchSet = b => chrome.storage.local.set({batch: b});
+
+async function addTask(tabId, job, applicant, mode, batch) {
+  const t = await tasks();
+  t[tabId] = {jobId: job.id, prepared: job.prepared || [], system: job.system, applicant: applicant || {},
+              mode, batch, claimed: false, submittedAt: 0, reported: false};
+  await saveTasks(t);
+}
+
+let running = false;
+async function runNext() {
+  if (running) return;
+  running = true;
+  try {
+    const b = await batchGet();
+    if (!b || !b.active) return;
+    if (b.tabId) { try { await chrome.tabs.get(b.tabId); return; } catch (e) { b.tabId = null; } }
+    const r = await api('/api/device/next');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.job) {
+      await batchSet(Object.assign(b, {active: false, tabId: null, end: d.paused ? 'paused' : (r.ok ? 'done' : 'error')}));
+      return;
+    }
+    let windowId = b.windowId;
+    if (windowId) { try { await chrome.windows.get(windowId); } catch (e) { windowId = null; } }
+    let tab;
+    if (windowId) tab = await chrome.tabs.create({windowId, url: d.job.url, active: true});
+    else { const w = await chrome.windows.create({url: d.job.url, focused: true}); windowId = w.id; tab = w.tabs[0]; }
+    await addTask(tab.id, d.job, d.applicant, 'A', {n: (b.done || 0) + 1, total: Math.max(b.total || 0, (b.done || 0) + 1 + (d.left || 0))});
+    await batchSet(Object.assign(b, {windowId, tabId: tab.id, jobId: d.job.id, current: d.job.company + ' · ' + d.job.title}));
+  } finally {
+    running = false;
+  }
+}

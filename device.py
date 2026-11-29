@@ -209,6 +209,9 @@ def record(user_id: int, data: dict) -> dict:
             (user_id, job_id, ae.ats_name(job["url"] or ""), str(data.get("device") or "")[:40], pressed,
              outcome, str(data.get("site_status") or "")[:40], str(data.get("detail") or "")[:500],
              str(data.get("url") or "")[:500], _now()))
+        # Its turn in an Apply all batch is over, whatever the outcome (B1.1).
+        conn.execute("UPDATE device_queue SET state='done', outcome=?, claim_until=NULL, updated_at=? "
+                     "WHERE user_id=? AND job_id=?", (outcome, _now(), user_id, job_id))
         if outcome == "sent":
             now = datetime.now().isoformat()
             conn.execute(
@@ -383,3 +386,143 @@ def traces(user_id: int, limit: int = 300, job_id: int | None = None) -> list:
             pass
         out.append(d)
     return out
+
+
+# ── B1.1 Apply all (2026-11-29) ─────────────────────────────────────────────
+# The owner presses Apply all; the extension takes the batch one job at a time
+# and he reviews each form before it goes (review mode, Gate B not passed yet).
+
+LEASE_MINUTES = 15
+REPEAT_DAYS = 90
+
+
+def _later(minutes: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def paused() -> bool:
+    """The server's kill switch: DEVICE_APPLY_ENABLED=0 on Railway stops every
+    batch at its next job (the extension asks before each one)."""
+    import os
+    return os.environ.get("DEVICE_APPLY_ENABLED", "1").strip() == "0"
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+def _why_not(conn, user_id: int, job) -> str:
+    """Why this job may not go out from the extension, or '' when it may."""
+    import apply_engine as ae
+    if job["status"] != "approved":
+        return "not in your queue"
+    if ae.ats_name(job["url"] or "") not in LINK_SYSTEMS:
+        return "the extension can't fill this system yet"
+    if conn.execute("SELECT 1 FROM device_attempts WHERE user_id=? AND job_id=? AND outcome='sent'",
+                    (user_id, job["id"])).fetchone():
+        return "already sent"
+    # The same role at the same company sent in the last 90 days (Wix and
+    # ServiceNow each got the owner's application twice, 2026-11-23).
+    since = (datetime.now() - timedelta(days=REPEAT_DAYS)).isoformat()
+    for r in conn.execute("SELECT id, company, title FROM jobs WHERE user_id=? AND status='applied' AND applied_date >= ? "
+                          "AND id<>?", (user_id, since, job["id"])).fetchall():
+        if _norm(r["company"]) == _norm(job["company"]) and _norm(r["title"]) == _norm(job["title"]):
+            return "you applied to this role already (job %s)" % r["id"]
+    return ""
+
+
+def queue_add(user_id: int, job_ids: list) -> dict:
+    """Put the user's jobs in the extension's queue. Returns what was queued and
+    what was left out, with the reason."""
+    queued, skipped = [], []
+    conn = database.get_db()
+    try:
+        for raw in job_ids or []:
+            try:
+                jid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            job = conn.execute("SELECT id, title, company, url, status FROM jobs WHERE id=? AND user_id=?",
+                               (jid, user_id)).fetchone()
+            if not job:
+                skipped.append({"id": jid, "reason": "not found"}); continue
+            why = _why_not(conn, user_id, job)
+            if why:
+                skipped.append({"id": jid, "reason": why}); continue
+            row = conn.execute("SELECT state FROM device_queue WHERE user_id=? AND job_id=?", (user_id, jid)).fetchone()
+            if row and row["state"] in ("queued", "claimed"):
+                queued.append(jid); continue
+            if row:
+                conn.execute("UPDATE device_queue SET state='queued', claim_until=NULL, outcome=NULL, updated_at=? "
+                             "WHERE user_id=? AND job_id=?", (_now(), user_id, jid))
+            else:
+                conn.execute("INSERT INTO device_queue (user_id, job_id, state, created_at) VALUES (?,?,'queued',?)",
+                             (user_id, jid, _now()))
+            queued.append(jid)
+        conn.commit()
+    finally:
+        conn.close()
+    return {"queued": queued, "skipped": skipped}
+
+
+def next_job(user_id: int) -> dict:
+    """Claim the next job of the batch for LEASE_MINUTES. {'job': {...}} or
+    {'job': None, 'paused': bool, 'left': n}."""
+    if paused():
+        return {"job": None, "paused": True, "left": queue_status(user_id)["queued"]}
+    conn = database.get_db()
+    try:
+        now = _now()
+        rows = conn.execute("SELECT job_id FROM device_queue WHERE user_id=? AND (state='queued' OR "
+                            "(state='claimed' AND claim_until < ?)) ORDER BY created_at, job_id", (user_id, now)).fetchall()
+        for r in rows:
+            job = conn.execute("SELECT id, title, company, url, status FROM jobs WHERE id=? AND user_id=?",
+                               (r["job_id"], user_id)).fetchone()
+            why = _why_not(conn, user_id, job) if job else "not found"
+            if why:
+                conn.execute("UPDATE device_queue SET state='done', outcome=?, updated_at=? WHERE user_id=? AND job_id=?",
+                             ("skipped: " + why, now, user_id, r["job_id"]))
+                continue
+            conn.execute("UPDATE device_queue SET state='claimed', claim_until=?, updated_at=? WHERE user_id=? AND job_id=?",
+                         (_later(LEASE_MINUTES), now, user_id, r["job_id"]))
+            conn.commit()
+            one = next((j for j in jobs(user_id) if j["id"] == r["job_id"]), None)
+            return {"job": one, "paused": False, "left": len(rows) - 1}
+        conn.commit()
+        return {"job": None, "paused": False, "left": 0}
+    finally:
+        conn.close()
+
+
+def queue_done(user_id: int, job_id: int, outcome: str) -> None:
+    """The job's turn is over: reported (any outcome) or skipped by the user."""
+    conn = database.get_db()
+    try:
+        conn.execute("UPDATE device_queue SET state='done', outcome=?, claim_until=NULL, updated_at=? "
+                     "WHERE user_id=? AND job_id=?", (str(outcome)[:80], _now(), user_id, job_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def queue_clear(user_id: int) -> int:
+    """Stop the batch: every job not yet done leaves the queue."""
+    conn = database.get_db()
+    try:
+        n = conn.execute("UPDATE device_queue SET state='done', outcome='stopped', claim_until=NULL, updated_at=? "
+                         "WHERE user_id=? AND state IN ('queued','claimed')", (_now(), user_id)).rowcount
+        conn.commit()
+        return n
+    finally:
+        conn.close()
+
+
+def queue_status(user_id: int) -> dict:
+    conn = database.get_db()
+    try:
+        rows = conn.execute("SELECT job_id, state, outcome FROM device_queue WHERE user_id=?", (user_id,)).fetchall()
+    finally:
+        conn.close()
+    return {"queued": sum(1 for r in rows if r["state"] == "queued"),
+            "claimed": [r["job_id"] for r in rows if r["state"] == "claimed"],
+            "done": {str(r["job_id"]): r["outcome"] for r in rows if r["state"] == "done"}}
