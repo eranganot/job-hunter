@@ -1,6 +1,6 @@
 # Job Hunter extension — Chrome Web Store listing (draft for Gate A)
 
-Item: one item for life (the account has two slots). Visibility: **Unlisted**.
+Item: one item for life (the account has two slots). Visibility: **Unlisted**. Store ID: `fiofcimmhpeglilpfhccepdflphbcdeo` (published 0.8.0, 2026-11-30).
 Package: `python3 scripts/build_extension.py` → `dist/job-hunter-extension-<version>.zip`.
 
 ## Store listing tab
@@ -13,7 +13,7 @@ Package: `python3 scripts/build_extension.py` → `dist/job-hunter-extension-<ve
   • You check the form and press Submit, or let the extension press it for you.
   • The result goes back to your Job Hunter list, so you always know what was sent.
 
-  Works on Comeet, Lever and SmartRecruiters application forms, in Chrome and in Dia. It never runs on other sites, never reads your browsing history and never solves or gets around a site's human checks.
+  Works on Comeet, Lever, SmartRecruiters and Greenhouse application forms, in Chrome and in Dia. Press Apply all in Job Hunter and it opens your approved jobs one at a time: you check each form and send it. It never runs on other sites, never reads your browsing history and never solves or gets around a site's human checks.
 
   You need a Job Hunter account (job-hunter.work).
 - **Category:** Productivity (Workflow & Planning)
@@ -25,7 +25,7 @@ Package: `python3 scripts/build_extension.py` → `dist/job-hunter-extension-<ve
 - **Permission justifications:**
   - `storage`: keeps the connection token, the Job Hunter address and the user's Run A/Run B choice.
   - `activeTab`: reads the current tab's link when the user asks to add that job to Job Hunter from the popup.
-  - Host permissions (job-hunter.work, Comeet, Lever, SmartRecruiters): job-hunter.work to fetch the user's approved jobs, answers, CV and cover letter and to report results; the three hiring systems because the extension fills their application forms.
+  - Host permissions (job-hunter.work, Comeet, Lever, SmartRecruiters, Greenhouse): job-hunter.work to fetch the user's approved jobs, answers, CV and cover letter, to report results, and so the Job Hunter page can start Apply all and connect the extension; the four hiring systems because the extension fills their application forms.
 - **Remote code:** No. All code is in the package; the server sends data only.
 - **Data usage — collects:** Personally identifiable information (name, email, phone, CV), Website content (the application form's questions), User activity (what was filled and what the site answered). Not: health, financial, authentication, location, web history, personal communications.
 - **Certifications:** not sold to third parties; not used or transferred for purposes unrelated to the single purpose; not used for creditworthiness or lending.

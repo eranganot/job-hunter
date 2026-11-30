@@ -330,7 +330,7 @@ _PRIVACY = f"""
 <h2>12. The Job Hunter browser extension</h2>
 <p>Added 29 November 2026. The extension is optional and works in Chrome and in Dia. You install it yourself and connect it to your Job Hunter account with a one-time code.</p>
 <ul>
-  <li><b>Where it works:</b> only on the application pages of the form systems it supports (Comeet, Lever, SmartRecruiters) and on job-hunter.work. It does not read any other page, your browsing history, your passwords or your other tabs.</li>
+  <li><b>Where it works:</b> only on the application pages of the form systems it supports (Comeet, Lever, SmartRecruiters, Greenhouse - also when a company shows that form inside its own careers page) and on job-hunter.work, where it lets the app start "Apply all" and connect the extension. It does not read any other page, your browsing history, your passwords or your other tabs.</li>
   <li><b>What it does there:</b> when you open a job from the extension, it reads the form's questions, fills in your details, your CV, your cover letter and the answers Job Hunter prepares, and presses Submit only when you have told it to. It sends that application to the employer from your own browser.</li>
   <li><b>What it sends to us:</b> the form's questions (so Job Hunter can answer them), what it filled and what the site answered (sent, refused, or no clear answer), and a step-by-step log of the attempt, kept so a failure can be fixed. We keep the newest 2,000 log steps per account and the record of each application with the job.</li>
   <li><b>What it keeps on your device:</b> the connection token, the Job Hunter address and your Run A/Run B choice, in the extension's own storage. Disconnecting removes the token; removing the extension removes everything.</li>
