@@ -243,6 +243,15 @@ def record(user_id: int, data: dict) -> dict:
         conn.commit()
     finally:
         conn.close()
+    try:
+        import analytics
+        _ev = {"via": "device", "outcome": str(outcome)[:30], "ats": (ae.ats_name(job["url"] or "") or "other")[:30],
+               "pressed_by": str(pressed)[:20]}
+        analytics.track(user_id, "apply_attempted", _ev)
+        if outcome == "sent":
+            analytics.track(user_id, "job_applied", _ev)
+    except Exception as _ae_exc:
+        print("[device] analytics not sent: %s" % _ae_exc)
     if outcome == "sent":
         database.log_activity(user_id, "job_applied", "Sent from %s (%s pressed Submit): job %s"
                               % (str(data.get("device") or "device")[:40], pressed, job_id))

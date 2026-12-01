@@ -4,6 +4,7 @@ import { SwipeFlow, FinishApplying } from "./App";
 import { InstallPrompt } from "./InstallPrompt";
 import { VerifyEmailBanner } from "./VerifyEmailBanner";
 import { FitSurvey } from "./FitSurvey";
+import { AnalyticsConsent } from "./AnalyticsConsent";
 import { syncPush } from "./lib/push";
 import "./index.css";
 
@@ -24,5 +25,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <InstallPrompt />
     <VerifyEmailBanner />
     <FitSurvey />
+    <AnalyticsConsent />
   </React.StrictMode>
 );

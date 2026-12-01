@@ -104,6 +104,8 @@ export type UiJob = {
 
 export type Me = {
   id: number;
+  // posthog-js settings for /app ({} = off / test account): web/src/lib/analytics.ts.
+  analytics?: { key?: string; host?: string; distinct_id?: string; internal?: boolean };
   name: string;
   email: string;
   // Setup ended and the first search has not finished (app.py /api/me).

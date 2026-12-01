@@ -139,6 +139,87 @@ def capture(user_id, event: str, props: dict | None = None, set_props: dict | No
         print("[analytics] %s for user %s not queued: %s" % (event, user_id, exc))
 
 
+# Who is never sent / sent as internal, by user id: "skip" (the resettable test
+# account and @job-hunter.test probes), "internal" (an admin), "" (a person).
+# app._ANALYTICS_SKIP is this same dict.
+_SKIP: dict = {}
+
+
+def _mode_for(user_id) -> str:
+    if user_id not in _SKIP:
+        import db as database
+        import testaccount
+        c = database.get_db()
+        try:
+            r = c.execute("SELECT email, role FROM users WHERE id=?", (user_id,)).fetchone()
+        finally:
+            c.close()
+        _SKIP[user_id] = ("skip" if (not r or testaccount.is_test_address(r["email"]))
+                          else "internal" if str(r["role"] or "") == "admin" else "")
+    return _SKIP[user_id]
+
+
+def track(user_id, event: str, props: dict | None = None, **kw) -> None:
+    """capture() for a real person: never the test account or the probes; the
+    admin's events carry internal=true. Usable from any module (device.py,
+    gemini.py), not just app.py. Never raises."""
+    if not KEY or not user_id:
+        return
+    try:
+        mode = _mode_for(user_id)
+        if mode == "skip":
+            return
+        p = dict(props or {})
+        if mode == "internal":
+            p["internal"] = True
+        capture(user_id, event, p, **kw)
+    except Exception as exc:
+        print("[analytics] %s for user %s not sent: %s" % (event, user_id, exc))
+
+
+def ai_generation(user_id, purpose: str, model: str, input_tokens: int, output_tokens: int,
+                  latency_s: float, ok: bool = True, error: str = "", total_tokens: int = 0) -> None:
+    """One Gemini call as PostHog LLM analytics ($ai_generation). Metadata only:
+    model, tokens, cost, latency, which feature asked. Never the prompt, the
+    answer, a CV or a job - $ai_input / $ai_output are deliberately absent.
+    Calls with no user (the scheduler's shared work) go under "jh-system"."""
+    if not KEY:
+        return
+    try:
+        import costreport
+        total = int(total_tokens or 0) or int(input_tokens or 0) + int(output_tokens or 0)
+        usd = costreport.gemini_usd(int(input_tokens or 0), total, model) if ok else 0.0
+        props = {"$ai_provider": "google", "$ai_model": model, "$ai_input_tokens": int(input_tokens or 0),
+                 "$ai_output_tokens": int(output_tokens or 0), "$ai_latency": round(float(latency_s or 0), 3),
+                 "$ai_total_cost_usd": round(float(usd or 0), 6), "$ai_is_error": not ok,
+                 "$ai_span_name": purpose, "feature": purpose}
+        if not ok:
+            props["$ai_error"] = (error or "")[:200]
+        if user_id:
+            track(user_id, "$ai_generation", props)
+        else:
+            p = dict(props, **{"$lib": "job-hunter-server", "$process_person_profile": False})
+            _enqueue({"event": "$ai_generation", "distinct_id": "jh-system", "properties": p,
+                      "timestamp": datetime.now(timezone.utc).isoformat()})
+    except Exception as exc:
+        print("[analytics] $ai_generation not sent: %s" % exc)
+
+
+def _enqueue(item) -> None:
+    try:
+        if _worker[0] is None or not _worker[0].is_alive():
+            _worker[0] = threading.Thread(target=_run, name="posthog", daemon=True)
+            _worker[0].start()
+        _q.put_nowait(item)
+    except queue.Full:
+        _sent["dropped"] += 1
+
+
+def browser_config() -> dict:
+    """What /app needs to start posthog-js (the project key is public by design)."""
+    return {"key": KEY, "host": HOST} if KEY else {}
+
+
 _BOT = re.compile(r"bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|monitor|curl|python|headless", re.I)
 
 
@@ -230,7 +311,12 @@ posthog.init(%(key)s,{api_host:%(host)s,cookieless_mode:"on_reject",person_profi
   // $prev_pageview_max_scroll_percentage). The owner, 26 Nov: "button clicked, scroll".
   autocapture:{dom_event_allowlist:["click"],element_allowlist:["a","button","summary"]},
   capture_pageleave:true,
-  loaded:function(ph){ph.register(%(props)s);ph.capture("$pageview");
+  // Heatmaps (the owner, 1 Dec: "how users use/read/click"): where people click,
+  // move and how far they scroll, shown over the page in PostHog's toolbar.
+  // Positions only - never text typed into a field. Same consent as the rest.
+  enable_heatmaps:true,capture_dead_clicks:true,
+  loaded:function(ph){ph.register(%(props)s);
+    if(ph.get_explicit_consent_status()==="denied")jhClicksOff(ph);ph.capture("$pageview");
     jhAsk()}});
 // The banner must not depend on PostHog loading: ad and tracker blockers stop its
 // script, and then nothing asked about Meta either (found 2026-11-17). Decided here
@@ -240,20 +326,25 @@ function jhAsk(){try{var c=document.getElementById("cc");if(!c)return;
          :localStorage.getItem("__ph_opt_in_out_"+%(key)s)===null;
   if(ph||(window.jhMetaAsk&&jhMetaAsk()))c.classList.add("on")}catch(e){}}
 setTimeout(jhAsk,2500);
-function jhConsent(yes){if(yes){posthog.opt_in_capturing()}else{posthog.opt_out_capturing()}
+// "No thanks": visits are still counted without cookies, but not clicks, click
+// positions (heatmaps) or scroll depth - those were what the banner asked for.
+function jhOk(){try{return posthog.__loaded&&posthog.get_explicit_consent_status()==="granted"}catch(e){return false}}
+function jhClicksOff(ph){try{ph.set_config({autocapture:false,enable_heatmaps:false,capture_dead_clicks:false,capture_pageleave:false})}catch(e){}}
+function jhConsent(yes){if(yes){posthog.opt_in_capturing();try{posthog.set_config({autocapture:{dom_event_allowlist:["click"],element_allowlist:["a","button","summary"]},enable_heatmaps:true,capture_dead_clicks:true,capture_pageleave:true})}catch(e){}}
+  else{if(posthog.__loaded)jhClicksOff(posthog);posthog.opt_out_capturing()}
   if(window.jhMeta){jhMeta(yes)}document.getElementById("cc").classList.remove("on")}
 function jhCookieSettings(){document.getElementById("cc").classList.add("on");return false}
 // Which sections were seen (once each, half on screen) and which FAQ answers were opened.
 (function(){try{var secs=document.querySelectorAll("main section");if(!secs.length||!window.IntersectionObserver)return;
   var seen={};var io=new IntersectionObserver(function(es){es.forEach(function(en){if(!en.isIntersecting)return;
     var el=en.target,i=Array.prototype.indexOf.call(secs,el);if(seen[i])return;seen[i]=1;
-    var h=el.querySelector("h1,h2");posthog.capture("section_viewed",{section:el.id||(h?h.textContent.trim().slice(0,60):"section "+i),index:i});
+    var h=el.querySelector("h1,h2");if(jhOk())posthog.capture("section_viewed",{section:el.id||(h?h.textContent.trim().slice(0,60):"section "+i),index:i});
     io.unobserve(el)})},{threshold:0.5});
   secs.forEach(function(el){io.observe(el)})}catch(e){}})();
 document.addEventListener("toggle",function(e){var d=e.target;if(d&&d.tagName==="DETAILS"&&d.open){var s=d.querySelector("summary");
-  posthog.capture("faq_opened",{question:s?s.textContent.trim().slice(0,80):""})}},true);
+  if(jhOk())posthog.capture("faq_opened",{question:s?s.textContent.trim().slice(0,80):""})}},true);
 document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest('a[href^="/register"]');
-  if(a){posthog.capture("cta_clicked",{label:a.textContent.trim(),place:a.getAttribute("data-place")||""})}});
+  if(a&&jhOk()){posthog.capture("cta_clicked",{label:a.textContent.trim(),place:a.getAttribute("data-place")||""})}});
 """ % {"key": json.dumps(KEY), "host": json.dumps(HOST), "props": props}
     import metapixel
     # One Accept covers what the banner names, so the wording changes with what runs:
