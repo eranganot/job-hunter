@@ -108,6 +108,7 @@ export type Me = {
   email: string;
   // Setup ended and the first search has not finished (app.py /api/me).
   first_search_running?: boolean;
+  needs_cv_or_title?: boolean;   // A1: setup ended with no CV and no job title
   first_search_stage?: "queued" | "collect" | "score" | "check" | "save" | null;
   daily_picks?: { cap: number; today: number } | null;
   role?: string;

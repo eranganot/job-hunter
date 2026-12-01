@@ -158,6 +158,27 @@ def _track(user_id, event: str, props: dict | None = None, **kw) -> None:
         print("[analytics] %s for user %s not sent: %s" % (event, user_id, exc))
 
 
+def _titles_of(raw) -> list:
+    raw = raw or ""
+    try:
+        return json.loads(raw) if str(raw).strip().startswith("[") else [t for t in str(raw).split(",") if t.strip()]
+    except ValueError:
+        return []
+
+
+def _can_search(user_id, job_titles_raw) -> bool:
+    """A1 (owner, Day 1 2026-12-01): Noa searches only with a CV or at least one job
+    title. Without either there is nothing to match against: user 34 skipped setup
+    with neither and his 11:00 search scored 1,814 jobs against nothing."""
+    if _titles_of(job_titles_raw):
+        return True
+    try:
+        return storage.has(user_id)
+    except Exception as exc:
+        print("[search] CV check failed for user %s, treating as no CV: %s" % (user_id, exc))
+        return False
+
+
 def _start_first_search(user_id) -> bool:
     """Queue a user's FIRST search the moment setup ends (2026-11-11).
 
@@ -175,11 +196,10 @@ def _start_first_search(user_id) -> bool:
         finally:
             c.close()
         raw = (prof["job_titles"] if prof else "") or ""
-        try:
-            titles = json.loads(raw) if raw.strip().startswith("[") else [t for t in raw.split(",") if t.strip()]
-        except ValueError:
-            titles = []
-        if ran or not titles:
+        if ran:
+            return False
+        if not _can_search(user_id, raw):
+            print("[onboarding] user %s has no CV and no job titles: first search not started" % user_id)
             return False
         return bool(jobqueue.enqueue(user_id, "search", priority=jobqueue.PRIORITY_FIRST))
     except jobqueue.DailyCapReached as cap:
@@ -1785,7 +1805,7 @@ def _check_scheduled_jobs() -> None:
             rows = conn.execute(
                 "SELECT u.id, p.search_hour, p.apply_hour, "
                 "p.schedule_frequency, p.search_day_of_week, p.apply_day_of_week, p.weekdays_only, p.auto_apply_enabled, "
-                "u.role, u.plan, u.plan_until, u.plan_after, u.search_paused_at "
+                "u.role, u.plan, u.plan_until, u.plan_after, u.search_paused_at, p.job_titles "
                 "FROM users u JOIN user_profiles p ON p.user_id = u.id "
                 "WHERE u.is_active = 1"
             ).fetchall()
@@ -1808,6 +1828,13 @@ def _check_scheduled_jobs() -> None:
                     # Paused for inactivity (inactive.py): no scheduled search, no Gemini
                     # spend, until the user comes back.
                     run_search = _search_runs_today(freq, s_dow, wo, row[12], cur_dow)
+                    if run_search and not _can_search(uid, row[13]):
+                        # A1: no CV and no job title - nothing to match against, so
+                        # no run (and no 1,800-job scoring of nothing). The app asks
+                        # for one; adding it starts the first search (_start_first_search).
+                        run_search = False
+                        if now.minute == 0:
+                            print(f'[scheduler] user {uid} has no CV and no job titles; search skipped')
                     if run_search:
                         # Enqueued, not spawned: the queue's one-run-per-user rule
                         # is what stops a second instance double-firing the same
@@ -2305,6 +2332,9 @@ def run_job_search(user_id: int, by_user: bool = False):
             # role (previously this forced everyone into "Senior Product Manager").
             # Collection runs unfiltered and the CV-aware AI scoring decides fit.
             if not titles:
+                if not _can_search(user_id, profile["job_titles"]):
+                    print(f"[run-search] user {user_id} has no CV and no job titles - not searched")
+                    return
                 print(f"[run-search] user {user_id} has no target titles — running without title filter (CV-driven scoring)")
             today = datetime.now().strftime("%Y-%m-%d")
 
@@ -6437,9 +6467,15 @@ class Handler(BaseHTTPRequestHandler):
                                            "AND status IN ('queued','running') LIMIT 1", (user["id"],)).fetchone()
                     _done = _fc.execute("SELECT 1 FROM funnel_events WHERE user_id=? AND step='first_search'",
                                         (user["id"],)).fetchone()
+                    _jt = _fc.execute("SELECT job_titles FROM user_profiles WHERE user_id=?",
+                                      (user["id"],)).fetchone()
                 finally:
                     _fc.close()
                 out["first_search_running"] = bool(_running) and not _done
+                # A1: setup ended with no CV and no job title - Noa cannot search until
+                # one arrives; the app shows a card asking for it.
+                out["needs_cv_or_title"] = bool(user.get("onboarding_complete")) and not _can_search(
+                    user["id"], _jt["job_titles"] if _jt else "")
                 _st = _SEARCH_STAGE.get(user["id"]) if out["first_search_running"] else None
                 out["first_search_stage"] = _st["stage"] if _st else ("queued" if out["first_search_running"] else None)
             except Exception as _fe:
@@ -8297,6 +8333,10 @@ class Handler(BaseHTTPRequestHandler):
                                     cv_filename=_orig_name, cv_uploaded_date=_uploaded_at)
                 database.log_activity(user_id, "cv_uploaded", f"Uploaded new CV: {_orig_name}")
                 print(f"[cv] ✅ Saved CV for user {user_id}: {cv_path} (orig={_orig_name})")
+                # Setup ended without a CV or title (A1): the CV is what Noa was
+                # waiting for, so the first search starts now, not at 11:00 tomorrow.
+                if user.get("onboarding_complete"):
+                    _start_first_search(user_id)
                 self.send_json({"success": True, "path": cv_path,
                                 "filename": _orig_name, "uploaded_date": _uploaded_at})
                 bump_onboarding(user_id, "cv_uploaded")
@@ -8492,6 +8532,10 @@ class Handler(BaseHTTPRequestHandler):
                     kwargs[field] = val
             if kwargs:
                 auth.update_profile(user_id, **kwargs)
+            # Setup ended without a CV or title (A1) and a title arrived now: start the
+            # first search. _start_first_search does nothing if a search ever ran.
+            if kwargs.get("job_titles") and user.get("onboarding_complete"):
+                _start_first_search(user_id)
             database.write_users_config(BASE_DIR)
             self.send_json({"success": True})
             bump_onboarding(user_id, "search_configured")
