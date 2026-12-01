@@ -16,6 +16,7 @@ Priority: **P0** security/correctness Â· **P1** reliability or launch-blocking Â
 | 2 | 1 | **Direct-link target** | P1 | High | S | **Decided 2026-11-15: ~75%, good enough for now** (71.9% of open jobs direct after week 1, from 58.1%). Improving it further is tech debt, below |
 | 3 | 17 | **LinkedIn-only jobs that cannot be resolved:** keep in the queue as today (badge + 5-point penalty) | P1 | High | S | **Decided 2026-11-15: keep as now** |
 | 4 | 15 | Lever hCaptcha: does it block real submits? | P2 | Med | S-M | After #1 (The owner's order, 2026-11-08) |
+| 5 | B1 | **Extension: Greenhouse education fields (School, Discipline) left empty** (Rubrik, 2026-12-01). Cause inferred, not yet proven: the extension reads at most 40 options per list (School has more), Discipline is a search box with no options until typed, and the answerer returned nothing for both without marking them unsure. Proposed fix: type the answer into long or empty lists and pick the match (as Location already does); mark any question left unanswered as unsure so the verdict reports it. Prove the cause first (trace the full option count and the typed matches). | P2 | Med | S | **Owner, 2026-12-01: next week** |
 
 ## Waiting on the owner (updated 2026-11-25)
 
