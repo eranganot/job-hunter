@@ -177,6 +177,7 @@
     const file = await ask({type: 'cv', jobId: task.jobId});
     if (file && file.b64) cv = JHFill.attachFile(file.b64, file.name, file.mime);
     await wait(1500);
+    if (file && file.b64) trace('cv', Object.assign({attached: cv}, JHFill.cvState(file.name)));
     JHFill.fill(task.prepared || [], {basicsOnly: true});                     // Comeet shows its questions once the CV is in
     basics += JHFill.fillBasics(task.applicant, basicsOpts);  // and its contact fields
     // The cover letter (the owner, 2026-11-22): as a PDF where the form takes a file,

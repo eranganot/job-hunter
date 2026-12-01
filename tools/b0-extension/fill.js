@@ -71,7 +71,7 @@
   // the note checks (Nagish, 2026-11-29: "1-3 Years", a "highly motivated" note):
   // questions go to the current answerer instead.
   function fill(prepared, opts) {
-    const only = (opts || {}).basicsOnly ? (prepared || []).filter(p => BASIC_LABEL.test(norm(p.label))) : (prepared || []);
+    const only = (opts || {}).basicsOnly ? (prepared || []).filter(p => isBasic(p.label)) : (prepared || []);
     const want = new Map(only.map(p => [norm(p.label), String(p.value)]));
     const used = new Set();
     let filled = 0;
@@ -257,6 +257,11 @@
 
   // ── The questions nothing else answered: read them for the server to answer ──
   const BASIC_LABEL = /first name|last name|surname|full name|^name$|e-?mail|phone|mobile|linkedin|github|^city$|facebook|twitter|website|portfolio/i;
+  // A contact field has a short label. Rubrik's NDA (2026-12-01) - "Please Review the NDA
+  // and indicate your agreement by typing your full name below" - matched "full name",
+  // was taken for a contact field and never reached the answerer: a required field left
+  // empty. Long labels are questions.
+  const isBasic = label => { const l = norm(label || ''); return l.length <= 40 && BASIC_LABEL.test(l); };
   // The question as Eran sees it: the nearest text printed just above the field,
   // in the same column. SmartRecruiters' "Preliminary questions" components give
   // the extension no label it can read (2026-11-23 trace: 3 questions, every
@@ -390,7 +395,7 @@
       const t = (el.type || '').toLowerCase();
       if (t === 'file' || !vis(el) && el.tagName !== 'SELECT' && !shownChoice(el)) continue;
       const label = questionLabel(el);
-      if (!label || BASIC_LABEL.test(norm(label))) { el.dataset.jhAsked = '1'; continue; }
+      if (!label || isBasic(label)) { el.dataset.jhAsked = '1'; continue; }
       if (t === 'radio') {
         const g = el.name || label;
         const lab = clean(((el.getRootNode() || document).querySelector('label[for="' + CSS.escape(el.id || '-') + '"]') || el.closest('label') || {}).textContent || el.value);
@@ -560,7 +565,22 @@
     const pick = inputs.find(el => /cv|resume|résumé/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + labelOf(el))) ||
                  inputs.find(el => /\bresume\b|\bcv\b/i.test(sectionText(el)) && !/easy apply|autocomplete/i.test(sectionText(el).split(' | ').slice(0, 3).join(' '))) ||
                  inputs[0];
+    lastCvInput = pick;
     return putFile(pick, b64, name, mime);
+  }
+  // Diagnostic (Rubrik, 2026-12-01: the site showed "Cannot read properties of undefined
+  // (reading 'uploadFile')" under Resume/CV and kept no file). What the page shows after
+  // the attach: which input took it, whether it still holds it, whether its file name is
+  // shown, and the site's own error text in that section.
+  let lastCvInput = null;
+  function cvState(name) {
+    const el = lastCvInput;
+    if (!el) return {input: null};
+    const sec = sectionText(el);
+    return {input: (el.id || el.name || '?') + (el.isConnected ? '' : ' (gone)'), held: el.files ? el.files.length : -1,
+            shown: !!(name && document.body && (document.body.innerText || '').includes(name)),
+            errors: siteErrors().filter(e => /resume|cv|upload|file|cannot|undefined/i.test(e)).slice(0, 3),
+            section: sec.slice(0, 200)};
   }
 
   // A button's text: its own, else the text slotted into it from its component host
@@ -594,5 +614,5 @@
   const THANKS = /thank you for (applying|your application|submitting)|application (has been |was )?(received|submitted)|we('ve| have) received your application/i;
   const confirmed = () => THANKS.test(document.body ? document.body.innerText : '');
 
-  window.JHFill = {requiredEmpty, siteErrors, unlabeled: () => unlabeledGroups, fields, hasForm, fill, fillBasics, questions, applyAnswers, markAsked, openRadioGroups, nextButton, clickInPage, attachFile, attachCover, coverInput, noteFields, setNote, submitButton, personCheck, confirmed};
+  window.JHFill = {cvState, requiredEmpty, siteErrors, unlabeled: () => unlabeledGroups, fields, hasForm, fill, fillBasics, questions, applyAnswers, markAsked, openRadioGroups, nextButton, clickInPage, attachFile, attachCover, coverInput, noteFields, setNote, submitButton, personCheck, confirmed};
 })();
