@@ -112,6 +112,21 @@ def user_for(headers) -> dict | None:
         conn.close()
 
 
+_GH_BOARD = re.compile(r"^https?://(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io/(?:embed/job_app\?for=)?([A-Za-z0-9_-]+)/jobs/(\d+)")
+
+
+def open_url(url: str) -> str:
+    """Where the extension opens a job. A Greenhouse board link goes straight to
+    Greenhouse's own form (job-boards.greenhouse.io/embed/job_app): Rubrik's
+    board link redirects to rubrik.com, which draws its own form and posts it to
+    rubrik.com/bin/greenhouse/submitForm - no Greenhouse page, so the extension
+    never ran there (2026-12-01). The embed form is the same application."""
+    m = _GH_BOARD.match(url or "")
+    if m:
+        return "https://job-boards.greenhouse.io/embed/job_app?for=%s&token=%s" % (m.group(1), m.group(2))
+    return url
+
+
 def jobs(user_id: int) -> list:
     """The user's approved jobs, with what the server prepared for each."""
     import apply_engine as ae
@@ -130,6 +145,7 @@ def jobs(user_id: int) -> list:
             prepared = []
         url = r["url"] or ""
         out.append({"id": r["id"], "title": r["title"], "company": r["company"], "url": url,
+                    "open_url": open_url(url),
                     "system": ae.ats_name(url), "route": ae.apply_route(url),
                     "apply_status": r["apply_status"] or "", "apply_error": r["apply_error"] or "",
                     "prepared": prepared if isinstance(prepared, list) else []})

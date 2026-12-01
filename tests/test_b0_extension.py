@@ -1003,3 +1003,78 @@ def test_b1_3_the_app_page_sees_the_extension_and_starts_apply_all(stack, users,
                 document.body.appendChild(f); setTimeout(() => res(got), 1500); })""") is False
         finally:
             ctx.close()
+
+
+def test_b1_a_page_with_no_known_form_does_not_hold_the_batch(stack, users, tmp_path):
+    """Rubrik (2026-12-01): a careers page with its own form - the extension never
+    ran there and the batch waited until the owner closed the tab. Now it leaves
+    that job to him in its open tab and opens the next one."""
+    import ratelimit
+    ratelimit.reset_all()
+    db = stack["db"]
+    uid = _user_id(db, "admin@example.test")
+    c = db.get_db()
+    c.execute("UPDATE jobs SET status='passed' WHERE user_id=? AND status='approved'", (uid,))
+    c.commit(); c.close()
+    own = "https://careers.ownform-b1.com/job?gh_jid=91"
+    lever = "https://jobs.lever.co/acme-b1w/7101"
+    ids = []
+    for n, u in enumerate((own, lever)):
+        jid = _new_job(db, uid, title="Watch PM %d" % n, company="Watch Co %d" % n)
+        c = db.get_db(); c.execute("UPDATE jobs SET status='approved', url=? WHERE id=?", (u, jid)); c.commit(); c.close()
+        ids.append(jid)
+
+    def routes(route, request):
+        u = request.url
+        if "ownform-b1" in u:
+            return route.fulfill(status=200, content_type="text/html", body="<form><input name=x><button>Apply</button></form>")
+        body = THANKS if u.endswith("/thanks") else APPLY if u.endswith("/apply") else POSTING
+        route.fulfill(status=200, content_type="text/html", body=body)
+
+    code = json.loads(users["admin"].get("/api/admin/device-code")[2])["code"]
+    ext = tempfile.mkdtemp()
+    shutil.copytree(EXT, ext, dirs_exist_ok=True)
+    m = json.load(open(os.path.join(ext, "manifest.json")))
+    m["host_permissions"].append("http://127.0.0.1/*")
+    json.dump(m, open(os.path.join(ext, "manifest.json"), "w"))
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(
+            tempfile.mkdtemp(), executable_path=CHROME, headless=False,
+            args=["--headless=new", "--no-sandbox", f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+        try:
+            ctx.route("https://careers.ownform-b1.com/**", routes)
+            ctx.route("https://jobs.lever.co/**", routes)
+            try:
+                sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+            except Exception:
+                pytest.skip("this Chrome does not load unpacked extensions")
+            popup = ctx.new_page()
+            popup.goto(f"chrome-extension://{sw.url.split('/')[2]}/popup.html")
+            popup.click("summary")
+            popup.fill("#server", "http://127.0.0.1:%d" % stack["port"])
+            popup.fill("#code", code)
+            popup.click("#pairBtn")
+            popup.wait_for_selector("#applyAll:has-text('Apply all (2)')", timeout=20000)
+            popup.click("#applyAll")
+            first = None
+            for _ in range(60):
+                first = next((p for p in ctx.pages if "ownform-b1" in p.url), None)
+                if first:
+                    break
+                ctx.pages[0].wait_for_timeout(250)
+            assert first, [p.url for p in ctx.pages]
+            first.goto(own)                       # routed, like the other tests' first load
+            second = None
+            for _ in range(160):                  # 25 s after the page loaded, then the next job
+                second = next((p for p in ctx.pages if "7101" in p.url), None)
+                if second:
+                    break
+                ctx.pages[0].wait_for_timeout(250)
+            assert second, "the batch waited on a page with no form it knows"
+            assert not first.is_closed(), "the job left to Eran must stay open"
+        finally:
+            ctx.close()
+    c = db.get_db()
+    out = c.execute("SELECT outcome FROM device_queue WHERE job_id=?", (ids[0],)).fetchone()["outcome"]
+    c.close()
+    assert out.startswith("not filled"), out

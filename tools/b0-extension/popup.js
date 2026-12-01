@@ -28,7 +28,8 @@ async function show() {
   } else {
     $('applyAll').textContent = 'Apply all (' + ready.length + ')';
     $('applyAll').disabled = !ready.length;
-    $('batchMsg').textContent = b && b.end === 'done' ? 'Last batch: ' + (b.done || 0) + ' done.' :
+    $('batchMsg').textContent = b && b.end === 'done' ? 'Last batch: ' + (b.done || 0) + ' done' +
+                                (b.leftOpen ? ', ' + b.leftOpen + ' left for you in their open tabs (no form the extension knows there)' : '') + '.' :
                                 b && b.end === 'paused' ? 'Paused by Job Hunter.' : '';
     $('applyAll').onclick = async () => {
       const r = await send({type: 'applyAll', jobIds: ready.map(j => j.id)});
