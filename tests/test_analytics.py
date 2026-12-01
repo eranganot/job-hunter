@@ -19,7 +19,7 @@ def sent(stack, monkeypatch):
     monkeypatch.setattr(analytics, "capture",
                         lambda uid, ev, props=None, **kw: out.append((uid, ev, dict(props or {}), kw)))
     monkeypatch.setattr(analytics, "capture_anonymous",
-                        lambda ev, props=None, user_agent="": out.append((None, ev, dict(props or {}), {"ua": user_agent})))
+                        lambda ev, props=None, user_agent="", **kw: out.append((None, ev, dict(props or {}), dict(kw, ua=user_agent))))
     monkeypatch.setattr(app, "send_email", lambda *a, **k: None)
     app._ANALYTICS_SKIP.clear()
     analytics._opened.clear()

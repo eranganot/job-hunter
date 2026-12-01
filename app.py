@@ -6042,9 +6042,13 @@ class Handler(BaseHTTPRequestHandler):
                 _noa = (qs.get("noa") or [""])[0]
                 if _noa not in landing.NOA_VARIANTS:
                     _noa = random.choice(landing.NOA_VARIANTS)
-                analytics.capture_anonymous("landing_viewed", dict(analytics.clean_attribution(qs), noa=_noa,
-                                            referrer=urlparse(self.headers.get("Referer", "")).netloc[:80]),
-                                            self.headers.get("User-Agent", ""))
+                _lref = urlparse(self.headers.get("Referer", "")).netloc[:80]
+                analytics.capture_anonymous(
+                    "landing_viewed",
+                    dict(analytics.clean_attribution(qs), noa=_noa, referrer=_lref,
+                         nav=analytics.landing_nav(_lref, self.headers.get("Host", ""),
+                                                   os.environ.get("JH_PUBLIC_URL", ""))),
+                    self.headers.get("User-Agent", ""), ip=self.client_ip())
                 self.send_html(landing_html(_noa))
             return
 
