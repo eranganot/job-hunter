@@ -573,6 +573,10 @@
   // the attach: which input took it, whether it still holds it, whether its file name is
   // shown, and the site's own error text in that section.
   let lastCvInput = null;
+  // Greenhouse's upload details (its presigned_fields request) have arrived.
+  // The new job board's upload field (a .file-upload group with data-allow-s3).
+  const ghNewUpload = () => !!document.querySelector('.file-upload[data-allow-s3]');
+  const ghUploadReady = () => performance.getEntriesByType('resource').some(e => /presigned_fields/.test(e.name));
   function cvState(name) {
     const el = lastCvInput;
     if (!el) return {input: null};
@@ -614,5 +618,5 @@
   const THANKS = /thank you for (applying|your application|submitting)|application (has been |was )?(received|submitted)|we('ve| have) received your application/i;
   const confirmed = () => THANKS.test(document.body ? document.body.innerText : '');
 
-  window.JHFill = {cvState, requiredEmpty, siteErrors, unlabeled: () => unlabeledGroups, fields, hasForm, fill, fillBasics, questions, applyAnswers, markAsked, openRadioGroups, nextButton, clickInPage, attachFile, attachCover, coverInput, noteFields, setNote, submitButton, personCheck, confirmed};
+  window.JHFill = {cvState, ghUploadReady, ghNewUpload, requiredEmpty, siteErrors, unlabeled: () => unlabeledGroups, fields, hasForm, fill, fillBasics, questions, applyAnswers, markAsked, openRadioGroups, nextButton, clickInPage, attachFile, attachCover, coverInput, noteFields, setNote, submitButton, personCheck, confirmed};
 })();

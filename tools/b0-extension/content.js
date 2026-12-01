@@ -8,6 +8,7 @@
   const TOP = window === window.top;
   const ask = msg => new Promise(res => { try { chrome.runtime.sendMessage(msg, res); } catch (e) { res(null); } });
   const wait = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (ok, ms) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await wait(250); return ok(); };
   let task = null, reported = false, submittedAt = 0, pressedBy = 'user', checkSeen = '';
   // B1 trial (2026-11-29): the extension's own verdict on its fill - "would have sent"
   // only when every check passed - reported with the attempt for the owner to mark.
@@ -175,9 +176,28 @@
     trace('basics', {filled: basics});
     let cv = false;
     const file = await ask({type: 'cv', jobId: task.jobId});
-    if (file && file.b64) cv = JHFill.attachFile(file.b64, file.name, file.mime);
+    // Greenhouse uploads the CV with details it fetches after the page opens
+    // (presigned_fields). A file attached before they arrive fails with "Cannot read
+    // properties of undefined (reading 'uploadFile')" and is not kept (Rubrik,
+    // 2026-12-01; reproduced on the live form by holding that request back).
+    const GH = SYSTEM === 'Greenhouse';
+    let ghWaited = null;
+    if (file && file.b64) {
+      if (GH && JHFill.ghNewUpload()) ghWaited = await until(() => JHFill.ghUploadReady(), 20000);
+      cv = JHFill.attachFile(file.b64, file.name, file.mime);
+    }
     await wait(1500);
-    if (file && file.b64) trace('cv', Object.assign({attached: cv}, JHFill.cvState(file.name)));
+    if (file && file.b64) {
+      let st = JHFill.cvState(file.name), retried = false;
+      if (GH && !st.shown && st.errors.some(e => /uploadFile/.test(e))) {
+        await until(() => JHFill.ghUploadReady(), 20000);
+        cv = JHFill.attachFile(file.b64, file.name, file.mime); retried = true;
+        await until(() => JHFill.cvState(file.name).shown, 8000);
+        st = JHFill.cvState(file.name);
+      }
+      if (GH && !st.shown && st.errors.some(e => /uploadFile/.test(e))) cv = false;   // the site did not keep it
+      trace('cv', Object.assign({attached: cv, uploadReady: ghWaited, retried}, st));
+    }
     JHFill.fill(task.prepared || [], {basicsOnly: true});                     // Comeet shows its questions once the CV is in
     basics += JHFill.fillBasics(task.applicant, basicsOpts);  // and its contact fields
     // The cover letter (the owner, 2026-11-22): as a PDF where the form takes a file,
@@ -238,7 +258,8 @@
       if (!cv) r.push('no CV attached');
       for (const u of (q && q.unsure) || []) r.push('not sure: ' + u);
       for (const l of JHFill.requiredEmpty()) r.push('required field empty: ' + l);
-      const errs = JHFill.siteErrors(); if (errs.length) r.push('the site shows: ' + errs.slice(0, 2).join('; '));
+      // Greenhouse keeps its upload error on screen after a later upload succeeds.
+      const errs = JHFill.siteErrors().filter(e => !(cv && /uploadFile|^Resume\/CV\*?$/i.test(e))); if (errs.length) r.push('the site shows: ' + errs.slice(0, 2).join('; '));
       const c = JHFill.personCheck(); if (c) r.push(c + ' showing');
       const all = [...new Set(((verdict && verdict.reasons) || []).concat(r))];
       verdict = {sure: !all.length, reasons: all};
