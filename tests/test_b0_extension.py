@@ -797,14 +797,16 @@ def _ae_mod():
 GH_JOB = "https://job-boards.greenhouse.io/acme-b1/jobs/777"
 GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventDefault(); fetch('/acme-b1/jobs/777/submit', {method: 'POST', body: JSON.stringify({
   first: document.getElementById('first_name').value, email: document.getElementById('email').value,
-  cv: (document.getElementById('resume').files[0] || {}).name,
+  cv: window.__uploaded || '',
   worked: document.querySelector('#c1').dataset.v || '', right: document.querySelector('#c2').dataset.v || '',
   city: document.querySelector('#c3').dataset.v || '', nda: document.getElementById('nda').value})})
   .then(() => { document.body.innerHTML = '<h2>Thank you for applying.</h2>'; })">
 <label for="first_name">First Name*</label><input id="first_name" type="text">
 <label for="last_name">Last Name*</label><input id="last_name" type="text">
 <label for="email">Email*</label><input id="email" type="text">
+<div class="file-upload" data-allow-s3="true"><div class="upload-label">Resume/CV*</div>
 <label for="resume">Attach</label><input id="resume" type="file" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">
+<span id="cvname"></span><p class="helper-text--error" id="cverr"></p></div>
 <div><label for="q1">Have you ever previously worked for Acme?*</label>
   <div class="select__control" id="c1"><div class="sv">Select...</div><input id="q1" role="combobox" aria-expanded="false" type="text"></div></div>
 <div><label for="q2">Do you have the legal right to work in Israel?*</label>
@@ -815,6 +817,16 @@ GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventD
   <div class="select__control" id="c3"><div class="sv">Select...</div><input id="q3" role="combobox" aria-expanded="false" type="text"></div></div>
 <button type="submit">Submit application</button></form>
 <script>
+// Greenhouse uploads the CV with details fetched after the page opens (Rubrik,
+// 2026-12-01): a file attached before they arrive fails with its own error, is not
+// kept, and the error stays on screen even after a later upload works.
+let uploader;
+setTimeout(() => fetch('/uncacheable_attributes/presigned_fields?fields[]=resume').then(() => { uploader = {uploadFile: async () => {}}; }), 5000);
+document.getElementById('resume').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await uploader.uploadFile(f); } catch (err) { document.getElementById('cverr').textContent = err.message; return; }
+  window.__uploaded = f.name; document.getElementById('cvname').textContent = f.name;
+});
 // Location is a search box: no options until something is typed (BigID's live form:
 // 0 options when read, "Tel Aviv, Israel" after typing).
 const OPTS = {q1: () => ['Yes', 'No'], q2: () => ['Yes', 'No'],
@@ -876,7 +888,7 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
             tr = [tuple(r) for r in c.execute("SELECT step, substr(data,1,300) FROM device_traces ORDER BY id DESC LIMIT 10").fetchall()]
             c.close()
             raise AssertionError("dropdowns not all answered: %s; trace %s" % (tab.evaluate("[...document.querySelectorAll('.select__control')].map(c => c.dataset.v || '')"), tr))
-        tab.wait_for_function("document.getElementById('resume').files.length === 1", timeout=20000)
+        tab.wait_for_function("!!window.__uploaded", timeout=30000)
         tab.click("button[type=submit]")
 
     row, job = _run(stack, users, tmp_path, GH_JOB, "https://job-boards.greenhouse.io/**", gh, [], mode="A", as_eran=eran)
@@ -890,13 +902,14 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
     c = stack["db"].get_db()
     cvt = c.execute("SELECT data FROM device_traces WHERE step='cv' ORDER BY id DESC LIMIT 1").fetchone()
     c.close()
-    assert cvt and json.loads(cvt["data"])["input"] == "resume" and json.loads(cvt["data"])["held"] == 1, cvt and cvt["data"]
+    assert cvt and json.loads(cvt["data"])["input"] == "resume" and json.loads(cvt["data"])["shown"] is True, cvt and cvt["data"]
     # B1 trial: its own verdict travels with the attempt - the address it could not
     # fill means "would have come back to you" (2026-11-29).
     c = stack["db"].get_db()
     v = c.execute("SELECT verdict_sure, verdict_reasons FROM device_attempts ORDER BY id DESC LIMIT 1").fetchone()
     c.close()
     assert v["verdict_sure"] == 0 and "Address Line 1" in v["verdict_reasons"], dict(v)
+    assert "uploadFile" not in v["verdict_reasons"] and "no CV" not in v["verdict_reasons"], dict(v)
 
 
 # BigID, 2026-11-29: Greenhouse's form inside the company's own careers page. The
