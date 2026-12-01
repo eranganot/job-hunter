@@ -799,7 +799,7 @@ GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventD
   first: document.getElementById('first_name').value, email: document.getElementById('email').value,
   cv: (document.getElementById('resume').files[0] || {}).name,
   worked: document.querySelector('#c1').dataset.v || '', right: document.querySelector('#c2').dataset.v || '',
-  city: document.querySelector('#c3').dataset.v || ''})})
+  city: document.querySelector('#c3').dataset.v || '', nda: document.getElementById('nda').value})})
   .then(() => { document.body.innerHTML = '<h2>Thank you for applying.</h2>'; })">
 <label for="first_name">First Name*</label><input id="first_name" type="text">
 <label for="last_name">Last Name*</label><input id="last_name" type="text">
@@ -810,6 +810,7 @@ GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventD
 <div><label for="q2">Do you have the legal right to work in Israel?*</label>
   <div class="select__control" id="c2"><div class="sv">Select...</div><input id="q2" role="combobox" aria-expanded="false" type="text"></div></div>
 <label for="addr">Address Line 1*</label><input id="addr" type="text">
+<label for="nda">Please Review the NDA and indicate your agreement by typing your full name below*</label><input id="nda" type="text" aria-required="true">
 <div><label for="q3">Location (City)</label>
   <div class="select__control" id="c3"><div class="sv">Select...</div><input id="q3" role="combobox" aria-expanded="false" type="text"></div></div>
 <button type="submit">Submit application</button></form>
@@ -853,8 +854,8 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
             return {}
         qs = json.loads(prompt.split("Questions (JSON array): ", 1)[1].split("\n\nReturn ONLY", 1)[0])
         return [{"selector": q["selector"], "value": "No" if "previously" in q["label"] else
-                 "Tel Aviv-Yafo" if "Location" in q["label"] else "Yes", "confidence": "high"}
-                for q in qs if "previously" in q["label"] or "legal right" in q["label"] or "Location" in q["label"]]
+                 "Tel Aviv-Yafo" if "Location" in q["label"] else "Eran Ganot" if "NDA" in q["label"] else "Yes", "confidence": "high"}
+                for q in qs if "previously" in q["label"] or "legal right" in q["label"] or "Location" in q["label"] or "NDA" in q["label"]]
     monkeypatch.setattr(_ae, "_claude_json", fake)
     monkeypatch.setattr(_ae, "extract_applicant_data", lambda text, email, fallback_name="": {"email": email})
     import ratelimit
@@ -882,6 +883,14 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
     assert row["outcome"] == "sent", row
     got = sent[0]
     assert got["worked"] == "No" and got["right"] == "Yes" and got["city"] == "Tel Aviv, Israel" and got["cv"] and got["email"], got
+    # Rubrik, 2026-12-01: a long question that mentions "full name" is a question, not
+    # the name field - 0.11.1 never asked it and left the required NDA empty.
+    assert got["nda"] == "Eran Ganot", got
+    # The CV diagnostic travels in the trace: which input took the file and that it held it.
+    c = stack["db"].get_db()
+    cvt = c.execute("SELECT data FROM device_traces WHERE step='cv' ORDER BY id DESC LIMIT 1").fetchone()
+    c.close()
+    assert cvt and json.loads(cvt["data"])["input"] == "resume" and json.loads(cvt["data"])["held"] == 1, cvt and cvt["data"]
     # B1 trial: its own verdict travels with the attempt - the address it could not
     # fill means "would have come back to you" (2026-11-29).
     c = stack["db"].get_db()
