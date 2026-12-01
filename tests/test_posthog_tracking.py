@@ -157,3 +157,52 @@ def test_the_app_bundle_waits_for_consent_and_masks_text():
     js = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(here, "web_bundle", "assets", "*.js")))
     for needle in ("on_reject", "mask_all_text", "enable_heatmaps", "disable_session_recording", "identified_only"):
         assert needle in js, needle
+
+
+# ── Landing views (PostHog inbox report a058c715, 2026-12-01) ─────────────────
+def test_landing_nav_tells_a_return_from_our_own_pages_from_an_arrival():
+    import analytics
+    nav = analytics.landing_nav
+    assert nav("job-hunter.work", "job-hunter.work") == "internal"
+    assert nav("www.job-hunter.work", "job-hunter.work") == "internal"
+    assert nav("job-hunter.work", "web-production.up.railway.app", "https://job-hunter.work") == "internal"
+    assert nav("m.facebook.com", "job-hunter.work") == "arrival"
+    assert nav("", "job-hunter.work") == "arrival"
+    assert nav("job-hunter.work.evil.test", "job-hunter.work") == "arrival"
+
+
+def test_an_anonymous_view_carries_the_user_agent_and_address_and_our_scripts_are_not_visitors(monkeypatch):
+    import analytics
+    got = []
+    monkeypatch.setattr(analytics, "KEY", "phc_test")
+    monkeypatch.setattr(analytics, "_enqueue", got.append)
+    ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"
+    analytics.capture_anonymous("landing_viewed", {"noa": "a"}, ua, ip="203.0.113.7")
+    (item,) = got
+    p = item["properties"]
+    assert p["$raw_user_agent"] == ua and p["$ip"] == "203.0.113.7" and p["$process_person_profile"] is False
+    for script in ("job-hunter-smoke/1.0", "job-hunter-loadtest/1"):
+        analytics.capture_anonymous("landing_viewed", {}, script, ip="1.2.3.4")
+    assert len(got) == 1
+
+
+def test_the_landing_route_marks_a_view_from_our_own_page_as_internal(stack, monkeypatch):
+    import analytics, urllib.request
+    out = []
+    monkeypatch.setattr(analytics, "KEY", "phc_test")
+    monkeypatch.setattr(analytics, "capture_anonymous",
+                        lambda ev, props=None, user_agent="", **kw: out.append((dict(props or {}), kw)))
+
+    def view(ref):
+        h = {"User-Agent": "Mozilla/5.0", "Host": "job-hunter.work", "X-Real-IP": "198.51.100.4"}
+        if ref:
+            h["Referer"] = ref
+        with urllib.request.urlopen(urllib.request.Request(
+                "http://127.0.0.1:%d/" % stack["port"], headers=h)) as r:
+            r.read()
+    view("https://job-hunter.work/register")
+    view("https://www.job-hunter.work/privacy")
+    view("https://m.facebook.com/")
+    view("")
+    assert [p["nav"] for p, _kw in out] == ["internal", "internal", "arrival", "arrival"]
+    assert all(kw.get("ip") == "198.51.100.4" for _p, kw in out)

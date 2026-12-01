@@ -220,12 +220,23 @@ def browser_config() -> dict:
     return {"key": KEY, "host": HOST} if KEY else {}
 
 
-_BOT = re.compile(r"bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|monitor|curl|python|headless", re.I)
+# Our own scripts (job-hunter-smoke/1.0, job-hunter-loadtest/1) were counted as
+# visitors: none of these words matched them (found 2026-12-01).
+_BOT = re.compile(r"bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|monitor|curl|python|headless"
+                  r"|job-hunter-", re.I)
 
 
-def capture_anonymous(event: str, props: dict | None = None, user_agent: str = "") -> None:
+def capture_anonymous(event: str, props: dict | None = None, user_agent: str = "", ip: str = "") -> None:
     """An event with no person behind it (a landing-page view): a random id,
-    no profile, no cookie. Bots and link previews are skipped."""
+    no profile, no cookie. Bots and link previews are skipped.
+
+    The user agent goes along as `$raw_user_agent` and the caller's address as
+    `$ip` (2026-12-01, PostHog inbox report "landing-page view count mixes
+    campaign and other traffic"): without them PostHog could not tell people
+    from crawlers ($virt_is_bot / $virt_traffic_type read the user agent), and
+    every view was placed in the server's own city. The project has
+    "anonymize IPs" on, so PostHog uses the address for the country and the bot
+    check and does not store it."""
     if not KEY or _BOT.search(user_agent or ""):
         return
     try:
@@ -233,16 +244,28 @@ def capture_anonymous(event: str, props: dict | None = None, user_agent: str = "
         p = dict(props or {})
         p["$lib"] = "job-hunter-server"
         p["$process_person_profile"] = False
-        item = {"event": event, "distinct_id": "anon-" + uuid.uuid4().hex, "properties": p,
-                "timestamp": datetime.now(timezone.utc).isoformat()}
-        if _worker[0] is None or not _worker[0].is_alive():
-            _worker[0] = threading.Thread(target=_run, name="posthog", daemon=True)
-            _worker[0].start()
-        _q.put_nowait(item)
-    except queue.Full:
-        _sent["dropped"] += 1
+        if user_agent:
+            p["$raw_user_agent"] = str(user_agent)[:400]
+        if ip and ip != "?":
+            p["$ip"] = str(ip)[:64]
+        _enqueue({"event": event, "distinct_id": "anon-" + uuid.uuid4().hex, "properties": p,
+                  "timestamp": datetime.now(timezone.utc).isoformat()})
     except Exception as exc:
         print("[analytics] %s not queued: %s" % (event, exc))
+
+
+def landing_nav(referrer_host: str, request_host: str, public_url: str = "") -> str:
+    """"internal" when the visitor came from one of our own pages (job-hunter.work
+    or www.job-hunter.work: a Back link from /register, /privacy, the logo), else
+    "arrival". A return to the home page is not a new arrival, so a campaign's
+    sign-ups per view are counted over arrivals only."""
+    ref = (referrer_host or "").lower().split(":")[0]
+    if not ref:
+        return "arrival"
+    own = {h.lower().split(":")[0] for h in (request_host or "",
+                                            urllib.parse.urlparse(public_url or "").netloc) if h}
+    strip = lambda h: h[4:] if h.startswith("www.") else h
+    return "internal" if strip(ref) in {strip(h) for h in own} else "arrival"
 
 
 def health() -> dict:
