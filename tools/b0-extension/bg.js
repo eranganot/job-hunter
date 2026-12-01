@@ -45,7 +45,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     }
     if (msg.type === 'start') {
       const c = await cfg();
-      const tab = await chrome.tabs.create({url: msg.job.url, active: true});
+      const tab = await chrome.tabs.create({url: msg.job.open_url || msg.job.url, active: true});
       await addTask(tab.id, msg.job, msg.applicant, c.mode, false);
       return reply({ok: true});
     }
@@ -138,6 +138,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true;
 });
 
+// Apply all: a job page the extension can't work on (no form it knows - Rubrik's own
+// form on rubrik.com, 2026-12-01) used to hold the whole batch until the tab was
+// closed. 25 s after that page finished loading with no form claimed, the job is
+// left to Eran in its open tab and the next one opens.
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (info.status !== 'complete') return;
+  const b = await batchGet();
+  if (!b || !b.active || b.tabId !== tabId) return;
+  setTimeout(async () => {
+    const b2 = await batchGet();
+    const t = await tasks();
+    if (!b2 || !b2.active || b2.tabId !== tabId || !t[tabId] || t[tabId].claimed) return;
+    await api('/api/device/queue/done', {method: 'POST', body: JSON.stringify({job_id: t[tabId].jobId, outcome: 'not filled: no form the extension knows on this page'})}).catch(() => null);
+    delete t[tabId]; await saveTasks(t);
+    b2.tabId = null; b2.done = (b2.done || 0) + 1; b2.leftOpen = (b2.leftOpen || 0) + 1; await batchSet(b2);
+    runNext();
+  }, 25000);
+});
+
 chrome.tabs.onRemoved.addListener(async tabId => {
   const t = await tasks();
   const task = t[tabId];
@@ -185,8 +204,9 @@ async function runNext() {
     let windowId = b.windowId;
     if (windowId) { try { await chrome.windows.get(windowId); } catch (e) { windowId = null; } }
     let tab;
-    if (windowId) tab = await chrome.tabs.create({windowId, url: d.job.url, active: true});
-    else { const w = await chrome.windows.create({url: d.job.url, focused: true}); windowId = w.id; tab = w.tabs[0]; }
+    const to = d.job.open_url || d.job.url;
+    if (windowId) tab = await chrome.tabs.create({windowId, url: to, active: true});
+    else { const w = await chrome.windows.create({url: to, focused: true}); windowId = w.id; tab = w.tabs[0]; }
     await addTask(tab.id, d.job, d.applicant, 'A', {n: (b.done || 0) + 1, total: Math.max(b.total || 0, (b.done || 0) + 1 + (d.left || 0))});
     await batchSet(Object.assign(b, {windowId, tabId: tab.id, jobId: d.job.id, current: d.job.company + ' · ' + d.job.title}));
   } finally {
