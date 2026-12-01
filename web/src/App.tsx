@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { api, toUiJob, linkSiteName, openLabel, type UiJob, type TrialData, type TrialItem, type Me, type Stats, type Activity, type CvOptimizerResult, type LockedMatches } from "./api/client";
 import { enablePush, pushState } from "./lib/push";
+import { initAnalytics, screen as trackScreen, track, resetAnalytics } from "./lib/analytics";
+import { AnalyticsChoice } from "./AnalyticsConsent";
 
 type View = "swipe" | "dashboard";
 type DashboardTab = "queue" | "applied" | "deferred" | "passed" | "activity" | "analytics" | "admin";
@@ -79,7 +81,7 @@ export function SwipeFlow() {
   // Which Settings tab to open on: "Upgrade plan" opens Plan (billing is dark
   // until Step 11, so that tab is where an upgrade starts for now).
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
-  const openUpgrade = () => { setSettingsTab("plan"); setShowSettings(true); };
+  const openUpgrade = () => { track("upgrade_clicked"); setSettingsTab("plan"); setShowSettings(true); };
   // "?view=titles" (Noa's "let's widen the net" emails): open Settings on the job titles.
   // Read once, then taken out of the address so a refresh does not reopen it.
   useEffect(() => {
@@ -138,6 +140,13 @@ export function SwipeFlow() {
   useEffect(() => {
     try { sessionStorage.setItem(NAV_KEY, JSON.stringify({ view, tab: dashboardTab })); } catch { /* ignore */ }
   }, [view, dashboardTab]);
+  // Analytics: which screen is up (settings and onboarding report their own).
+  useEffect(() => {
+    if (!me || showSettings) return;
+    if (replayOnboarding || (!me.onboarding_complete && !me.onboarding_dismissed && !dismissedOnboarding)) return;
+    trackScreen(view === "swipe" ? "swipe" : "dashboard/" + dashboardTab);
+  }, [me, view, dashboardTab, showSettings, replayOnboarding, dismissedOnboarding]);
+  useEffect(() => { if (selectedJob) track("job_details_opened", { from: view }); }, [selectedJob?.id]);
 
   const loadAll = useCallback(async () => {
     setLoading(true); setError(null);
@@ -146,7 +155,7 @@ export function SwipeFlow() {
         api.me(), api.stats(),
         api.jobs("new", "match"), api.jobs("approved", "match"), api.jobs("applied", "date"), api.jobs("deferred", "date"),
       ]);
-      setMe(meRes); setStats(statsRes);
+      setMe(meRes); setStats(statsRes); initAnalytics(meRes?.analytics);
       api.lockedMatches().then(setLocked).catch(() => setLocked(null));
       setNewJobs(nw.map(toUiJob)); setApprovedJobs(ap.map(toUiJob)); setAppliedJobs(ad.map(toUiJob)); setDeferredJobs(df.map(toUiJob));
       setCurrentIndex(0); setRejectedDelta(0); setUndo(null);
@@ -933,7 +942,7 @@ function DashboardView(p: any) {
           <button onClick={onOpenSettings} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:bg-gray-700/60 hover:text-gray-200 text-sm font-medium"><Settings className="w-[18px] h-[18px] shrink-0" />Settings</button>
           {/* A full-page navigation, not a fetch: /logout clears the session
               cookie in its response, which only a real navigation applies. */}
-          <a href="/logout" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:bg-gray-700/60 hover:text-gray-200 text-sm font-medium"><LogOut className="w-[18px] h-[18px] shrink-0" />Sign out</a>
+          <a href="/logout" onClick={() => resetAnalytics()} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:bg-gray-700/60 hover:text-gray-200 text-sm font-medium"><LogOut className="w-[18px] h-[18px] shrink-0" />Sign out</a>
           <FooterLinks onSupport={() => setShowSupport(true)} className="px-3 pt-2" />
         </div>
       </aside>
@@ -1541,7 +1550,7 @@ function QueueJobCard({ job, rank, onSelect, onMarkApplied, onRemove, selected, 
       </div>
       <div className="flex border-t border-gray-700 divide-x divide-gray-700">
         <button onClick={() => onMarkApplied(job)} className="flex-1 py-2.5 text-xs font-medium text-green-300 active:bg-gray-700 flex items-center justify-center gap-1"><CheckCircle className="w-4 h-4" />Mark applied</button>
-        {job.url && <a href={job.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="flex-1 py-2.5 text-xs font-medium text-indigo-300 active:bg-gray-700 flex items-center justify-center gap-1"><ExternalLink className="w-4 h-4" />{openLabel(job)}</a>}
+        {job.url && <a href={job.url} target="_blank" rel="noreferrer" onClick={(e) => { e.stopPropagation(); track("job_link_opened", { link_type: job.linkType, from: "card" }); }} className="flex-1 py-2.5 text-xs font-medium text-indigo-300 active:bg-gray-700 flex items-center justify-center gap-1"><ExternalLink className="w-4 h-4" />{openLabel(job)}</a>}
         <button onClick={() => onRemove(job)} className="flex-1 py-2.5 text-xs font-medium text-red-300 active:bg-gray-700 flex items-center justify-center gap-1"><X className="w-4 h-4" />Remove</button>
       </div>
     </div>
@@ -2401,7 +2410,7 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me }: { job: UiJob; on
             </div>
           )}
           <TailoredCv job={job} me={me} isAdmin={isAdmin} />
-          {job.url && <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-indigo-400 text-sm font-medium">{openLabel(job) === "Open" ? "Open job posting" : openLabel(job)} <ExternalLink className="w-3.5 h-3.5" /></a>}
+          {job.url && <a href={job.url} target="_blank" rel="noreferrer" onClick={() => track("job_link_opened", { link_type: job.linkType, from: "details" })} className="inline-flex items-center gap-1.5 text-indigo-400 text-sm font-medium">{openLabel(job) === "Open" ? "Open job posting" : openLabel(job)} <ExternalLink className="w-3.5 h-3.5" /></a>}
         </div>
       </motion.div>
     </motion.div>
@@ -3584,6 +3593,7 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
   };
 
   const [step, setStep] = useState(0);
+  useEffect(() => { trackScreen("onboarding/step-" + (step + 1)); }, [step]);
   const [titles, setTitles] = useState<string[]>(parse(me.job_titles));
   const [keywords, setKeywords] = useState<string[]>(parse(me.keywords));
   const [locations, setLocations] = useState<string[]>(() => { const l = parse(me.locations); return l.length ? l : ["Tel Aviv"]; });
@@ -4230,6 +4240,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
   const [cvDate, setCvDate] = useState<string>(me.cv_uploaded_date || "");
   const [cvMsg, setCvMsg] = useState("");
   const [tab, setTab] = useState<SettingsTab>(initialTab || "profile");
+  useEffect(() => { trackScreen("settings/" + tab); }, [tab]);
   const [showSupport, setShowSupport] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -4386,7 +4397,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
             <p className="text-xs text-gray-400 mb-2">Signed in as {me?.email || me?.name}</p>
             <div className="grid gap-2 sm:grid-cols-2">
               <a href="/app?onboarding=1" className="flex items-center justify-center gap-2 py-2.5 bg-gray-800 border border-gray-700 hover:bg-gray-700 text-gray-200 rounded-xl text-sm font-medium"><Wand2 className="w-4 h-4" />Run setup again</a>
-              <a href="/logout" className="flex items-center justify-center gap-2 py-2.5 bg-gray-800 border border-gray-700 hover:bg-gray-700 text-gray-200 rounded-xl text-sm font-medium"><LogOut className="w-4 h-4" />Sign out</a>
+              <a href="/logout" onClick={() => resetAnalytics()} className="flex items-center justify-center gap-2 py-2.5 bg-gray-800 border border-gray-700 hover:bg-gray-700 text-gray-200 rounded-xl text-sm font-medium"><LogOut className="w-4 h-4" />Sign out</a>
             </div>
           </div>
           {!isAdmin && <YourData me={me} />}
@@ -4467,6 +4478,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Bell className="w-5 h-5 text-amber-400" />Notifications</h3>{perm === "unsupported" ? (<p className="text-sm text-gray-400">This browser doesn't support push notifications.</p>) : (<div className="space-y-2"><button onClick={enableNotifs} disabled={perm === "granted"} className="w-full py-3 bg-gray-800 border border-gray-700 text-gray-200 rounded-xl font-medium disabled:opacity-60">{perm === "granted" ? "✓ Notifications enabled" : "Enable push notifications"}</button>{perm === "granted" && <button onClick={sendTest} className="w-full py-2.5 bg-gray-700 active:bg-gray-600 text-gray-200 rounded-xl text-sm font-medium">Send test notification</button>}{pushMsg && <p className="text-xs text-gray-400">{pushMsg}</p>}</div>)}</div>
           <NotificationChannels me={me} />
           <MarketingOptIn initial={!!me?.marketing_opt_in} />
+          <AnalyticsChoice />
           </>)}
           <button onClick={save} disabled={saving} className="w-full py-4 bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink rounded-xl font-semibold disabled:opacity-60 flex items-center justify-center gap-2 lg:sticky lg:bottom-0">{saving ? <Loader2 className="w-5 h-5 animate-spin" /> : saved ? <CheckCircle className="w-5 h-5" /> : null}{saving ? "Saving…" : saved ? "Saved" : "Save Settings"}</button>
           <FooterLinks onSupport={() => setShowSupport(true)} className="py-3 text-center" />
