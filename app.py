@@ -3221,11 +3221,17 @@ def run_job_search(user_id: int, by_user: bool = False):
                         _ats_jobs = _ats_jobs[:ATS_CAP]
                     _jobs_to_score = _ats_jobs + _other_jobs
                     _search_stage(user_id, "score")
+                    # A first search (nothing in the user's list yet) scores more at once:
+                    # the user is waiting on the "finding your first matches" screen.
+                    _first_search = not existing_urls
+                    _parallel = (searchcache.parallel_batches_first() if _first_search
+                                 else searchcache.parallel_batches())
                     print(f"[search] Scoring {len(_jobs_to_score)} jobs ({len(_ats_jobs)} ATS + {len(_other_jobs)} other), "
-                          f"{searchcache.parallel_batches()} batch(es) at a time")
+                          f"{_parallel} batch(es) at a time{' (first search)' if _first_search else ''}")
                     scored_jobs = []
                     for _kept in searchcache.run_batches(
-                            _jobs_to_score, lambda b: _keep_source(_score_batch(b, profile_text), b), size=20):
+                            _jobs_to_score, lambda b: _keep_source(_score_batch(b, profile_text), b), size=20,
+                            parallel=_parallel):
                         scored_jobs.extend(_kept)
                     _rej_urls = [u for _b, _k in _ai_answered for u in searchcache.rejected_in(_b, _k)]
                     if _rej_urls:
