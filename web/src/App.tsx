@@ -378,7 +378,9 @@ export function SwipeFlow() {
         onMarkApplied={onMarkApplied} onRemoveQueued={onRemoveQueued} onRetry={onRetryApply}
         approvedCount={approvedCount} rejectedCount={rejectedCount} deferredCount={deferredCount} stats={stats}
         selectedJob={selectedJob} setSelectedJob={setSelectedJob}
-        onOpenSettings={() => setShowSettings(true)} showSettings={showSettings} onCloseSettings={() => setShowSettings(false)}
+        onOpenSettings={() => setShowSettings(true)} showSettings={showSettings}
+        onCloseSettings={() => { setShowSettings(false); setSettingsTab(undefined); if (me?.needs_cv_or_title) loadAll(); }}
+        settingsTab={settingsTab} onAddCvOrTitle={(tab: SettingsTab) => { setSettingsTab(tab); setShowSettings(true); }}
         onReload={loadAll} locked={locked} toSwipe={Math.max(newJobs.length - currentIndex, 0)}
       />
     );
@@ -400,8 +402,9 @@ export function SwipeFlow() {
       <>
         <AllDoneScreen approvedCount={approvedCount} rejectedCount={rejectedCount} deferredCount={deferredCount}
           onViewDashboard={() => setView("dashboard")} onStartNew={loadAll} empty={newJobs.length === 0}
-          locked={locked} me={me} />
-        <AnimatePresence>{showSettings && me && <SettingsModal me={me} initialTab={settingsTab} onClose={() => { setShowSettings(false); setSettingsTab(undefined); }} />}</AnimatePresence>
+          locked={locked} me={me}
+          onAddCvOrTitle={(tab: SettingsTab) => { setSettingsTab(tab); setShowSettings(true); }} />
+        <AnimatePresence>{showSettings && me && <SettingsModal me={me} initialTab={settingsTab} onClose={() => { setShowSettings(false); setSettingsTab(undefined); if (me?.needs_cv_or_title) loadAll(); }} />}</AnimatePresence>
         <AnimatePresence>{pendingReject && <RejectReasonSheet job={pendingReject} onPick={finalizeReject} onUndo={undoPass} />}</AnimatePresence>
       </>
     );
@@ -826,9 +829,22 @@ function SourcesCard({ s }: { s: any }) {
 }
 
 /** Noa's one line at the top of the dashboard: what she brought today. */
-function NoaGreeting({ me, toSwipe, onSwipe }: { me: any; toSwipe: number; onSwipe: () => void }) {
+function NoaGreeting({ me, toSwipe, onSwipe, onAddCvOrTitle }: { me: any; toSwipe: number; onSwipe: () => void; onAddCvOrTitle?: (tab: SettingsTab) => void }) {
   const dp = me?.daily_picks;
   let line: string;
+  // A1: setup ended with no CV and no job title - Noa can't search until one arrives.
+  if (me?.needs_cv_or_title && toSwipe === 0) return (
+    <div className="mb-5 p-3 bg-gray-800 rounded-2xl border border-brand-yellow/60">
+      <div className="flex items-center gap-3">
+        <NoaAvatar size={40} />
+        <p className="flex-1 min-w-0 text-sm text-gray-200 leading-snug">I can't start looking without your CV or at least one job title. Give me one and your first picks come in a few minutes.</p>
+      </div>
+      <div className="flex gap-2 mt-3">
+        <button onClick={() => onAddCvOrTitle?.("cv")} className="flex-1 py-2.5 bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink rounded-xl text-sm font-semibold">Upload my CV</button>
+        <button onClick={() => onAddCvOrTitle?.("prefs")} className="flex-1 py-2.5 bg-gray-700 border border-gray-600 text-gray-200 rounded-xl text-sm font-medium">Add a job title</button>
+      </div>
+    </div>
+  );
   if (me?.first_search_running) line = "I'm finding your first matches. They'll be here in a few minutes.";
   else if (dp && dp.today > 0) line = `I brought you ${dp.today} pick${dp.today === 1 ? "" : "s"} today.`
     + (toSwipe >= dp.today ? " They're waiting for you." : toSwipe > 0 ? ` ${toSwipe} still to go.` : dp.today >= dp.cap ? " Next ones come in tomorrow, or run a search for more." : "");
@@ -932,7 +948,7 @@ function DashboardView(p: any) {
         </div>
       </header>
       <div className={`${SHELL} px-5 lg:px-8 py-5`}>
-        <NoaGreeting me={me} toSwipe={p.toSwipe || 0} onSwipe={onBackToSwipe} />
+        <NoaGreeting me={me} toSwipe={p.toSwipe || 0} onSwipe={onBackToSwipe} onAddCvOrTitle={p.onAddCvOrTitle} />
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
           <StatCard label="Queue" value={approvedCount} sub="Ready to apply" icon={<CheckCircle className="w-5 h-5 text-green-500" />} />
           <StatCard label="Applied" value={appliedReal ?? appliedJobs.length}
@@ -970,7 +986,7 @@ function DashboardView(p: any) {
       </div>
       {selectedJob && <JobDetailModal job={selectedJob} onClose={() => setSelectedJob(null)} onRetry={onRetry} isAdmin={isAdmin} me={me} />}
       <AnimatePresence>{removeTarget && <RejectReasonSheet job={removeTarget} onPick={(k) => { onRemoveQueued(removeTarget, k ? (REJECT_REASONS[k] || k) : "Removed from queue"); setRemoveTarget(null); }} onUndo={() => setRemoveTarget(null)} />}</AnimatePresence>
-      <AnimatePresence>{showSettings && me && <SettingsModal me={me} onClose={onCloseSettings} />}</AnimatePresence>
+      <AnimatePresence>{showSettings && me && <SettingsModal me={me} initialTab={p.settingsTab} onClose={onCloseSettings} />}</AnimatePresence>
       <AnimatePresence>{showSupport && <SupportModal onClose={() => setShowSupport(false)} />}</AnimatePresence>
     </div>
   );
@@ -3577,6 +3593,10 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
   const [cvMsg, setCvMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  // A1 (owner, Day 1): with no CV and no job title Noa has nothing to search for, so
+  // "Skip setup" asks once before closing. Skipping stays possible: nobody is trapped.
+  const [askSkip, setAskSkip] = useState(false);
+  const canSearch = titles.length > 0 || !!cvName;
   const first = me?.name ? String(me.name).split(" ")[0] : "";
 
   /* Upload and read in one go, then straight on to what Noa read. */
@@ -3638,7 +3658,7 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
             <h1 className="font-display text-2xl font-semibold leading-tight text-[#fbf6e6]">Meet Noa</h1>
             <p className="text-xs text-[#8ba593]">Your personal AI headhunter agent</p>
           </div>
-          <button onClick={() => finish(true)} className="text-xs text-[#8ba593] hover:text-[#fbf6e6] shrink-0">Skip setup</button>
+          <button onClick={() => (canSearch ? finish(true) : setAskSkip(true))} className="text-xs text-[#8ba593] hover:text-[#fbf6e6] shrink-0">Skip setup</button>
         </div>
 
         <div className="flex items-center gap-1.5 mb-6">
@@ -3650,7 +3670,24 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
           ))}
         </div>
 
-        {step === 0 && (
+        {askSkip && (
+          <div className={card}>
+            {noaSays(<>
+              <p className="mb-2">I can't start looking without your CV or at least one job title.</p>
+              <p>Give me one of them and I'll bring you your first picks in a few minutes.</p>
+            </>)}
+            <div className="flex flex-col gap-2">
+              <button onClick={() => { setAskSkip(false); setStep(1); }}
+                className="w-full py-3 bg-[#ffd766] hover:bg-[#ffe28f] text-[#1f1a05] rounded-xl font-semibold">Add a job title</button>
+              <button onClick={() => { setAskSkip(false); setStep(0); }}
+                className="w-full py-3 border border-[#2c4a3c] hover:border-[#fbf6e6] text-[#fbf6e6] rounded-xl text-sm font-medium">Upload my CV</button>
+              <button onClick={() => finish(true)} disabled={finishing}
+                className="w-full py-2 text-xs text-[#8ba593] hover:text-[#fbf6e6] disabled:opacity-60">Skip anyway</button>
+            </div>
+          </div>
+        )}
+
+        {!askSkip && step === 0 && (
           <div className={card}>
             {noaSays(<>
               <p className="mb-2">Hi{first ? ` ${first}` : ""}, I'm Noa. I work for you, not for the companies.</p>
@@ -3676,7 +3713,7 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
           </div>
         )}
 
-        {step === 1 && (
+        {!askSkip && step === 1 && (
           <div className={card}>
             {noaSays(cvRead
               ? <><p>Here's what I took from your CV. Fix anything I got wrong; this is exactly what I'll search for.</p>
@@ -3690,12 +3727,12 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
             <p className="text-xs text-[#8ba593] mt-5">I search every day and bring you up to 7 picks a day. You can change when in Settings.</p>
             <div className="flex gap-2 mt-4">
               <button onClick={() => setStep(0)} className="px-4 py-3 border border-[#2c4a3c] hover:border-[#fbf6e6] text-[#fbf6e6] rounded-xl text-sm font-medium">Back</button>
-              <button onClick={() => finish(false)} disabled={finishing || titles.length === 0}
+              <button onClick={() => finish(false)} disabled={finishing || !canSearch}
                 className="flex-1 py-3 bg-[#ffd766] hover:bg-[#ffe28f] text-[#1f1a05] rounded-xl font-semibold disabled:opacity-60 flex items-center justify-center gap-2">
                 {finishing ? <Loader2 className="w-5 h-5 animate-spin" /> : null}{finishing ? "Saving…" : "Start my search"}
               </button>
             </div>
-            {titles.length === 0 && <p className="text-xs text-[#ffe28f] mt-2">Add at least one job title so I know what to look for.</p>}
+            {!canSearch && <p className="text-xs text-[#ffe28f] mt-2">Add at least one job title, or go back and upload your CV, so I know what to look for.</p>}
           </div>
         )}
       </div>
@@ -4540,7 +4577,7 @@ function FirstSearchSteps({ stage }: { stage?: string | null }) {
   );
 }
 
-function AllDoneScreen({ approvedCount, rejectedCount, deferredCount, onViewDashboard, onStartNew, empty, locked, me }: any) {
+function AllDoneScreen({ approvedCount, rejectedCount, deferredCount, onViewDashboard, onStartNew, empty, locked, me, onAddCvOrTitle }: any) {
   const [searchMsg, setSearchMsg] = useState("");
   // Daily picks (2026-11-12): today's cap reached -> "That's today's picks". Since
   // 2026-11-16 a search the user starts brings up to the cap more, so the screen
@@ -4549,16 +4586,27 @@ function AllDoneScreen({ approvedCount, rejectedCount, deferredCount, onViewDash
   const [perm, setPerm] = useState(pushState());
   const [pushMsg, setPushMsg] = useState("");
   const waiting = empty && me?.first_search_running;
+  // A1: setup ended with no CV and no job title - Noa can't search until one arrives.
+  const needsInput = empty && !waiting && !!me?.needs_cv_or_title;
   const runSearch = async () => { setSearchMsg("Starting search…"); try { await api.runSearch(); setSearchMsg("Search started — new jobs will appear in a few minutes. Pull to refresh."); } catch (e: any) { setSearchMsg(e?.message || "Couldn't start search."); } };
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-900 via-slate-900 to-gray-900 flex items-center justify-center p-6">
       <motion.div initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="text-center max-w-md w-full">
+        {needsInput ? (<>
+          <NoaAvatar size={80} className="mx-auto mb-5 block" />
+          <h2 className="text-2xl font-bold text-white mb-2">I need something to go on</h2>
+          <p className="text-gray-400 mb-5">Upload your CV or add at least one job title, and I'll bring you your first picks in a few minutes.</p>
+          <div className="space-y-3">
+            <button onClick={() => onAddCvOrTitle?.("cv")} className="w-full py-4 bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink rounded-xl font-semibold">Upload my CV</button>
+            <button onClick={() => onAddCvOrTitle?.("prefs")} className="w-full py-3.5 bg-gray-800 border border-gray-700 text-gray-200 rounded-xl font-medium">Add a job title</button>
+          </div>
+        </>) : (<>
         {(waiting || picksDone)
           ? <NoaAvatar size={80} className="mx-auto mb-5 block" />
           : <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.15, type: "spring" }} className="w-20 h-20 bg-gradient-to-br from-indigo-500 to-indigo-700 rounded-2xl mx-auto mb-5 flex items-center justify-center shadow-lg shadow-indigo-500/20"><Briefcase className="w-10 h-10 text-white" /></motion.div>}
         {waiting ? (<>
           <h2 className="text-2xl font-bold text-white mb-2">Noa is finding your first matches</h2>
-          <p className="text-gray-400 mb-4">I'm reading today's openings against your CV. This usually takes about two minutes.</p>
+          <p className="text-gray-400 mb-4">I'm reading today's openings against your CV. This usually takes a few minutes.</p>
           <FirstSearchSteps stage={me?.first_search_stage} />
           <p className="text-gray-400 mb-5">They'll appear here on their own. You can also close the app; I'll email you when they're ready.</p>
           {perm !== "unsupported" && perm !== "granted" && (
@@ -4582,6 +4630,7 @@ function AllDoneScreen({ approvedCount, rejectedCount, deferredCount, onViewDash
           <button onClick={onStartNew} className="w-full py-3 bg-gray-800 border border-gray-700 text-gray-300 rounded-xl font-medium flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4" />Refresh</button>
         </div>
         {searchMsg && <p className="text-sm text-indigo-300 mt-4">{searchMsg}</p>}
+        </>)}
       </motion.div>
     </div>
   );
