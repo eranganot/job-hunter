@@ -10,6 +10,14 @@ Cloud (Railway):
     Run relay.py on your Mac to bridge scheduled tasks to the cloud.
 """
 
+# Railway runs `python app.py`, so this module is `__main__`. Without this line a
+# later `import app` (device.py does one) executes the whole file a SECOND time
+# as a separate module and registers every hook again - on 2026-12-01 each
+# signup sent the admin two Telegram alerts. Make `import app` return us.
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.modules.setdefault("app", _sys.modules["__main__"])
+
 import analytics
 import hmac
 import html as html_lib
