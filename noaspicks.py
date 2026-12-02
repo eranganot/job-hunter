@@ -45,6 +45,12 @@ FAMILIES = (
     ("marketing", "Marketing", "שיווק",
      r"\b(marketing|growth manager|growth marketer|content manager|content writer|seo|ppc|performance manager|"
      r"brand manager|social media|demand generation|user acquisition)\b"),
+    # Data Science (the owner, 2 Dec 2026: Data Science groups want their own list, apart from
+    # analysts and data engineers). Before "data" so a Data Scientist lands here.
+    ("datascience", "Data Science", "דאטה סיינס",
+     r"\b(data scientists?|data science|machine learning|ml engineer|ml researcher|ai engineer|ai researcher|"
+     r"research scientist|applied scientist|computer vision|nlp|deep learning|llm|"
+     r"algorithms? (?:engineer|developer|researcher)|algo (?:engineer|developer|researcher))\b"),
     ("data", "Data & Analytics", "דאטה ואנליטיקה",
      r"\b(data analyst|data scientist|data engineer|data science|analytics|bi developer|bi analyst|"
      r"business intelligence|machine learning|ml engineer|ai engineer|research scientist)\b"),
@@ -64,6 +70,10 @@ FAMILIES = (
      r"customer support|support engineer|solutions engineer|solution engineer|pre-?sales)\b"),
 )
 _COMPILED = tuple((k, en, he, re.compile(p, re.I)) for k, en, he, p in FAMILIES)
+# Which wording each family gets this week (_turn) goes by this index, not by its place in
+# FAMILIES, so adding a family never changes the wording the others are on mid-week.
+_TURN_INDEX = {"design": 0, "marketing": 1, "data": 2, "qa": 3, "devops": 4, "product": 5,
+               "software": 6, "customer": 7, "mixed": 8, "datascience": 9}
 
 
 def family_of(title: str):
@@ -339,11 +349,12 @@ def build(rows, base_url: str, days: int = 7, week: int = 0, shift: int = 0) -> 
         got = listed.get(key)
         if not got or len(got["roles"]) < MIN_ROLES:
             continue
-        families.append(_family_out(i, key, en, he, got["roles"], got["all"], base_url, week, shift))
+        families.append(_family_out(_TURN_INDEX.get(key, i), key, en, he, got["roles"], got["all"],
+                                    base_url, week, shift))
     families.sort(key=lambda f: -f["found"])
     mixed = mix(listed)
     if mixed:
-        out = _family_out(len(FAMILIES), MIXED[0], MIXED[1], MIXED[2], mixed,
+        out = _family_out(_TURN_INDEX[MIXED[0]], MIXED[0], MIXED[1], MIXED[2], mixed,
                           sum(f["found"] for f in families), base_url, week, shift)
         out["label"], out["headline_en"] = "All role families", headline("en", len(mixed), "tech", "")
         families.insert(0, out)

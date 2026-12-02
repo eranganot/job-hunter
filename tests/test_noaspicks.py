@@ -218,3 +218,25 @@ def test_the_story_is_its_own_layout_not_the_square_on_a_taller_canvas():
     assert 'drawPicks(lang, fam, "story")' in story and "drawImage(square" not in src
     draw = src[src.index("async function drawPicks("):src.index('/** "Noa\'s picks" (noaspicks.py)')]
     assert "H = story ? 1920 : 1080" in draw and "rows: 6" in draw
+
+
+def test_data_science_is_its_own_family_and_the_others_keep_their_wording():
+    fam = lambda t: (noaspicks.family_of(t) or (None,))[0]  # noqa: E731
+    assert fam("Senior Data Scientist") == "datascience"
+    assert fam("Machine Learning Engineer") == "datascience"
+    assert fam("Computer Vision Researcher") == "datascience"
+    assert fam("Algorithm Engineer") == "datascience"
+    assert fam("Applied Scientist, NLP") == "datascience"
+    assert fam("Data Analyst") == "data" and fam("Data Engineer") == "data"
+    assert fam("BI Developer") == "data" and fam("Manager, Product Analytics") == "data"
+    # every family has a fixed wording index; the eight older ones and "mixed" are unchanged
+    keys = [k for k, *_ in noaspicks.FAMILIES] + ["mixed"]
+    assert sorted(noaspicks._TURN_INDEX) == sorted(keys)
+    assert [noaspicks._TURN_INDEX[k] for k in ("design", "marketing", "data", "qa", "devops", "product",
+                                                "software", "customer", "mixed")] == list(range(9))
+    rows = [_row("Data Scientist %d" % i, "Co%d" % i, "https://boards.greenhouse.io/co%d/jobs/%d" % (i, i))
+            for i in range(6)]
+    out = noaspicks.build(rows, "https://job-hunter.work")
+    ds = [f for f in out["families"] if f["key"] == "datascience"]
+    assert ds and ds[0]["label"] == "Data Science" and ds[0]["listed"] == 6
+    assert "utm_content=datascience" in ds[0]["posts"][0]["text"]
