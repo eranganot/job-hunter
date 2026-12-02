@@ -27,6 +27,18 @@ def test_comeet_closed_posting_redirects_to_comeet_root():
     assert v == "dead" and "redirected" in why
 
 
+def test_comeet_closed_posting_redirects_to_company_board():
+    """TopGum, 2026-12-02 (live): a closed Comeet posting answered 302 to the
+    company's board /jobs/<co>/<company uid>, which counted as a posting - the
+    dead job stayed alive in the queue and the extension opened the board."""
+    v, why, _ = L.classify("https://www.comeet.com/jobs/topgummiceuticals/E9.00A/product-manager/D7.575",
+                           fetch=_f(final="https://www.comeet.com/jobs/topgummiceuticals/E9.00A"))
+    assert v == "dead", (v, why)
+    v, _, _ = L.classify("https://www.comeet.com/jobs/coralogix/06.004/automation-engineer/4A.570",
+                         fetch=_f(final="https://www.comeet.com/jobs/coralogix/06.004/automation-engineer/4A.570"))
+    assert v == "alive", v
+
+
 def test_greenhouse_closed_posting_redirects_to_board_error():
     v, _, _ = L.classify("https://job-boards.eu.greenhouse.io/unframe/jobs/4975334101",
                          fetch=_f(final="https://job-boards.eu.greenhouse.io/unframe?error=true"))

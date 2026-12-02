@@ -149,7 +149,11 @@ def is_generic_url(url: str) -> bool:
         if host == "jobs.lever.co" or host == "jobs.ashbyhq.com":
             return len(segs) < 2
         if "comeet" in host:
-            return not (len(segs) >= 3 and segs[0] == "jobs")
+            # A posting is /jobs/<co>/<company uid>/<slug>/<position uid>; the
+            # company's own board is /jobs/<co>/<company uid>. TopGum, 2026-12-02:
+            # its closed posting redirected (302) to the board, which counted as
+            # a posting (3 segments) - so the dead job stayed "alive" in the queue.
+            return not (len(segs) >= 4 and segs[0] == "jobs")
         if host == "apply.workable.com":
             return "j" not in segs
     if any(k in q for k in ("gh_jid", "jobid", "job_id", "id", "jid", "pid")):
