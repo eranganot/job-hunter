@@ -6816,7 +6816,8 @@ class Handler(BaseHTTPRequestHandler):
                     _shift = max(0, min(50, int(qs.get("shift", ["0"])[0])))
                 except ValueError:
                     _shift = 0
-                self.send_json(noaspicks.report(conn, MOBILE_URL, days, shift=_shift))
+                self.send_json(noaspicks.report(conn, MOBILE_URL, days, shift=_shift,
+                                                group=qs.get("group", [""])[0]))
             finally:
                 conn.close()
             return

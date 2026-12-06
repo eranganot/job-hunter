@@ -240,3 +240,27 @@ def test_data_science_is_its_own_family_and_the_others_keep_their_wording():
     ds = [f for f in out["families"] if f["key"] == "datascience"]
     assert ds and ds[0]["label"] == "Data Science" and ds[0]["listed"] == 6
     assert "utm_content=datascience" in ds[0]["posts"][0]["text"]
+
+
+def test_a_group_tag_gives_the_group_post_its_own_links_and_sign_up_term():
+    rows = [_row("QA Engineer %d" % i, "Co%d" % i, "https://boards.greenhouse.io/co%d/jobs/%d" % (i, i)) for i in range(6)]
+    plain = noaspicks.build(rows, "https://job-hunter.work", week=0)["families"][0]
+    tagged = noaspicks.build(rows, "https://job-hunter.work", week=0, group=" QAjob!! ")["families"][0]
+    post = lambda f, v, l: [p["text"] for p in f["posts"] if p["voice"] == v and p["lang"] == l][0]  # noqa: E731
+    # the Facebook group post: new job links, and the sign-up link names the group
+    assert post(plain, "personal", "he") != post(tagged, "personal", "he")
+    assert "utm_term=qajob" in post(tagged, "personal", "he")
+    assert "utm_medium=group&" in post(tagged, "personal", "he")
+    assert {l["medium"] for l in tagged["links"] if l["source"] == "facebook" and l["medium"].startswith("group")} == {"group/qajob"}
+    # every other place is exactly as without a tag, and no tag = the links as before
+    for v, l in (("page", "he"), ("page", "en"), ("personal", "en")):
+        assert post(plain, v, l) == post(tagged, v, l)
+    assert "utm_term" not in post(plain, "personal", "he")
+    assert noaspicks.group_tag("<script>Data Science Israel") == "scriptdatascienceisrael"
+
+
+def test_sign_ups_from_a_tagged_group_post_get_their_own_source_row():
+    import kpis
+    assert kpis._source({"utm_source": "facebook", "utm_medium": "group", "utm_term": "qajob"}) == "facebook / group / qajob"
+    assert kpis._source({"utm_source": "facebook", "utm_medium": "group"}) == "facebook / group"
+    assert kpis._source({"utm_source": "facebook", "utm_medium": "post", "utm_term": "x"}) == "facebook / post"

@@ -3162,12 +3162,16 @@ function NoasPicksCard() {
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState("");
   const [shift, setShift] = useState(0);
+  // The Facebook group this post is for (its tag from the groups tracker): the group posts'
+  // links then count clicks and sign-ups per group. Empty = links as before.
+  const [group, setGroup] = useState("");
+  const [builtFor, setBuiltFor] = useState("");
   const [pics, setPics] = useState<Record<string, string>>({});
   // Your own changes to a post, kept until the posts are built again: what you see is what Copy copies.
   const [edits, setEdits] = useState<Record<string, string>>({});
   const load = async (s = shift) => {
     setBusy(true); setErr("");
-    try { setRes(await api.adminNoasPicks(7, s)); setShift(s); setEdits({}); } catch (e: any) { setErr(e?.message || "Failed"); }
+    try { const r = await api.adminNoasPicks(7, s, group.trim()); setRes(r); setShift(s); setBuiltFor(r.group || ""); setEdits({}); } catch (e: any) { setErr(e?.message || "Failed"); }
     finally { setBusy(false); }
   };
   const copy = async (id: string, text: string) => {
@@ -3196,7 +3200,11 @@ function NoasPicksCard() {
       <div className="flex flex-wrap gap-2">
         <button onClick={() => load(shift)} disabled={busy} className="px-4 py-2 bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink rounded-lg text-sm font-medium disabled:opacity-60">{busy ? "Building…" : res ? "Build again" : "Build this week's posts"}</button>
         {res && <button onClick={() => load(shift + 1)} disabled={busy} className="px-4 py-2 bg-gray-700 rounded-lg text-sm font-medium disabled:opacity-60">Next wording</button>}
+        <label className="flex items-center gap-2 text-xs text-gray-400">Group tag
+          <input value={group} onChange={(e) => setGroup(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") load(shift); }} placeholder="e.g. qajob" aria-label="Facebook group tag" className="w-36 px-2 py-1.5 bg-gray-900 border border-gray-700 rounded text-gray-200 text-xs" />
+        </label>
       </div>
+      <p className="mt-1 text-xs text-gray-400">For a Facebook group post: type that group's tag from the tracker, then build. Its links then count clicks and sign-ups for that group.{res && (builtFor ? ` Built for group: ${builtFor}.` : " Built without a group tag.")}{res && group.trim().toLowerCase() !== builtFor && " The tag changed - build again before you copy."}</p>
       {err && <p className="mt-2 text-xs text-red-300">{err}</p>}
       {res && (
         <div className="mt-3 space-y-4">
