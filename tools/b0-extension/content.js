@@ -6,6 +6,8 @@
   const SYSTEM = /comeet/.test(host) ? 'Comeet' : /lever\.co/.test(host) ? 'Lever' : /greenhouse\.io/.test(host) ? 'Greenhouse'
                : /smartrecruiters/.test(host) ? 'SmartRecruiters' : 'Other';
   const TOP = window === window.top;
+  // bg asks whether the frame that claimed the job is still here.
+  chrome.runtime.onMessage.addListener((m, _s, reply) => { if (m && m.type === 'alive?') reply(true); });
   const ask = msg => new Promise(res => { try { chrome.runtime.sendMessage(msg, res); } catch (e) { res(null); } });
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const until = async (ok, ms) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await wait(250); return ok(); };

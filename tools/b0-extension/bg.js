@@ -82,8 +82,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     }
     if (!task) return reply(null);
     if (msg.type === 'claim') {                       // the first frame with a form does the work
+      // A claim held by a frame that is gone is released. On a company careers page
+      // that embeds Comeet (Zenity, 2026-12-06) only the form frame runs this script,
+      // so a reload never reached the top-frame reset in 'task?' and the new form
+      // frame could not claim: the form stayed empty.
+      if (task.claimed && task.claimDoc && task.claimDoc !== sender.documentId) {
+        const alive = await chrome.tabs.sendMessage(tabId, {type: 'alive?'}, {documentId: task.claimDoc}).then(r => r === true, () => false);
+        if (!alive) task.claimed = false;
+      }
       if (task.claimed) return reply(false);
-      task.claimed = true; await saveTasks(t); return reply(true);
+      task.claimed = true; task.claimDoc = sender.documentId || null; await saveTasks(t); return reply(true);
     }
     if (msg.type === 'trace') {
       await api('/api/device/trace', {method: 'POST', body: JSON.stringify({job_id: msg.jobId, url: msg.url, top: msg.top,
