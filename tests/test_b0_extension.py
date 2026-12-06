@@ -61,6 +61,8 @@ THANKS = "<html><body><h3>Thank you for applying</h3></body></html>"
 def _run(stack, users, tmp_path, job_url, pattern, handler, prepared, mode="B", as_eran=None, cover_letter=None,
          profile=None):
     """Pair the extension, open the job in run B, return (attempt row, job row)."""
+    import ratelimit
+    ratelimit.reset_all()          # every run pairs again; the pairing limit is per address
     db = stack["db"]
     uid = _user_id(db, "admin@example.test")
     jid = _new_job(db, uid, title="Senior PM", company="Acme B0")
@@ -255,6 +257,51 @@ def test_b0_run_a_comeet_submit_eran_presses_is_reported_from_comeets_answer(sta
                     [{"label": "First name", "value": "Dana"}], mode="A", as_eran=eran_presses)
     assert (row["outcome"], row["site_status"], row["pressed_by"]) == ("sent", "200", "user"), row
     assert job["applied_via"] == "device"
+
+
+# Zenity, 2026-12-06: the company's own careers page, whose link ends in the Comeet
+# position code, with Comeet's form already in a comeet.co frame. Job Hunter called it
+# "Company site" and never offered it to the extension.
+COMEET_EMBED_TOP = """<html><body><h1>Senior Product Manager at Acme</h1>
+<iframe src="https://www.comeet.co/jobs/19.000/57.47E/apply?token=t&embedded=true" style="width:600px;height:500px"></iframe></body></html>"""
+
+
+def test_b1_comeet_form_inside_a_company_careers_page_goes_through_the_extension(stack, users, tmp_path):
+    import device
+    url = "https://careers.acme-b1.com/careers/hybrid-tel-aviv/senior-product-manager/57.47E"
+    assert device.ext_system(url) == "Comeet" and device.is_ext_system(url)
+    assert device.ext_system("https://careers.acme-b1.com/careers/12345") == "Company site"
+
+    loads = []
+
+    def site(route, request):
+        u = request.url
+        loads.append(u[:60])
+        if "careers-api" in u:
+            return route.fulfill(status=200, content_type="application/json", body='{"status":200}')
+        if "comeet.co/" in u:
+            return route.fulfill(status=200, content_type="text/html", body=COMEET_FORM)
+        route.fulfill(status=200, content_type="text/html", body=COMEET_EMBED_TOP)
+
+    def eran_presses(tab):
+        for _ in range(60):
+            f = next((f for f in tab.frames if "://www.comeet.co/" in f.url), None)
+            v = f.evaluate("document.querySelector('#fn') && document.querySelector('#fn').value") if f else None
+            if v == "Dana":
+                f.evaluate("fetch('/careers-api/2.0/company/x/positions/y/apply', {method: 'POST', body: '{}'})")
+                return
+            tab.wait_for_timeout(500)
+        raise AssertionError("the form was never filled: loads %s" % loads)
+
+    row, job = _run(stack, users, tmp_path, url, ["https://careers.acme-b1.com/**", "https://www.comeet.co/**"], site,
+                    [{"label": "First name", "value": "Dana"}], mode="A", as_eran=eran_presses)
+    assert (row["outcome"], row["site_status"], row["pressed_by"]) == ("sent", "200", "user"), row
+    c = stack["db"].get_db()
+    assert c.execute("SELECT system FROM device_attempts ORDER BY id DESC LIMIT 1").fetchone()["system"] == "Comeet"
+    c.close()
+    # The stand-in loads the page twice (the extension's own load, then the routed
+    # one): the second form frame could only fill once the dead claim was released.
+    assert loads.count(loads[1]) >= 2, loads
 
 
 def test_the_popup_adds_a_job_by_its_link(stack, users, monkeypatch):

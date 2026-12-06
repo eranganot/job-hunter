@@ -4545,7 +4545,7 @@ def run_job_apply(user_id: int) -> int:
                     try:
                         import device as _dev_sys
                         import apply_engine as _ae_sys
-                        _one_click = [j for j in manual_list if _ae_sys.ats_name(j.get("url") or "") in _dev_sys.LINK_SYSTEMS]
+                        _one_click = [j for j in manual_list if _dev_sys.is_ext_system(j.get("url") or "")]
                     except Exception as exc:  # noqa: BLE001 - the summary goes out without that line
                         _log.get("device").warning("one-click count for the summary: %s", exc)
                         _one_click = []
@@ -6967,7 +6967,7 @@ class Handler(BaseHTTPRequestHandler):
                     _j["link_penalty"] = _links_mod.link_penalty(_j)
                     _j["apply_route"] = _ae_route.apply_route(_j.get("url"))
                     # B1.3: a form system the extension fills (one-click with it installed).
-                    _j["ext_system"] = _ae_route.ats_name(_j.get("url") or "") in _dev_route.LINK_SYSTEMS
+                    _j["ext_system"] = _dev_route.is_ext_system(_j.get("url") or "")
 
                 # ── Live feedback learning: recompute deterministic penalties so the
                 #    New/Approved tabs reflect the user's latest pass feedback on every
