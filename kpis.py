@@ -197,7 +197,11 @@ def _source(attr):
     if not attr:
         return "before tracking"
     if attr.get("utm_source"):
-        return attr["utm_source"] + (" / " + attr["utm_medium"] if attr.get("utm_medium") else "")
+        name = attr["utm_source"] + (" / " + attr["utm_medium"] if attr.get("utm_medium") else "")
+        # Noa's picks group posts carry the group's tag (noaspicks.group_tag): one row per group.
+        if attr.get("utm_medium") == "group" and attr.get("utm_term"):
+            name += " / " + attr["utm_term"]
+        return name
     if attr.get("ref"):
         return "referral"
     return "direct"

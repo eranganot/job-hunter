@@ -363,8 +363,8 @@ export const api = {
   adminTestAccount: () => request<{ exists: boolean; email: string; created?: string; onboarding_complete?: boolean; jobs?: number }>("/api/admin/test-account"),
   adminLifecycleTest: () => request<{ sent: string[]; errors: string[]; noa_from_set: boolean; eran_from_set: boolean; enabled: boolean }>("/api/admin/lifecycle-test", "POST", {}),
   adminResetTestAccount: () => request<{ success: boolean; email: string; password: string }>("/api/admin/test-account/reset", "POST", {}),
-  adminNoasPicks: (days = 7, shift = 0) => request<{
-    days: number; considered: number; min_roles: number; list_max: number;
+  adminNoasPicks: (days = 7, shift = 0, group = "") => request<{
+    group?: string; days: number; considered: number; min_roles: number; list_max: number;
     families: {
       key: string; label: string; label_he: string; found: number; listed: number; headline_en: string; headline_he: string; instagram: string;
       roles: { title: string; company: string; url: string }[];
@@ -372,7 +372,7 @@ export const api = {
     }[];
     too_few: { key: string; count: number }[];
     skipped: Record<string, number>;
-  }>(`/api/admin/noas-picks?days=${days}&shift=${shift}`),
+  }>(`/api/admin/noas-picks?days=${days}&shift=${shift}${group ? `&group=${encodeURIComponent(group)}` : ""}`),
   adminSupply: (days = 14) => request<{
     days: { day: string; families: Record<string, { found: number; postable: number }> }[];
     families: { key: string; label: string }[];
