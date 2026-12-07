@@ -16,6 +16,7 @@ db.init_db() has always created - moved here verbatim, not rewritten.
 Phase 2b adds the Postgres dialect; the two introspection helpers below are the
 only place that needs to know which engine it is talking to.
 """
+import json
 import re
 
 import dbdriver
@@ -1429,6 +1430,34 @@ def m0056_job_types(conn):
     conn.commit()
 
 
+def m0057_trial_verdict_backfill(conn):
+    """Gate B count (2026-12-07): Greenhouse and Lever sends before extension 0.11.5
+    came in without the extension's verdict - it was worked out on the form page and
+    lost when the site moved to its confirmation page. Each such attempt takes the
+    last verdict the extension traced for that job before the attempt was recorded.
+    Owner approved the backfill 2026-12-07. Only fills empty verdicts; idempotent."""
+    rows = conn.execute(
+        "SELECT id, user_id, job_id, created_at FROM device_attempts "
+        "WHERE verdict_sure IS NULL AND job_id IS NOT NULL").fetchall()
+    for r in rows:
+        aid, uid, jid, at = r[0], r[1], r[2], r[3]
+        t = conn.execute(
+            "SELECT data FROM device_traces WHERE user_id=? AND job_id=? AND step='verdict' "
+            "AND created_at <= ? ORDER BY id DESC LIMIT 1", (uid, jid, at)).fetchone()
+        if not t:
+            continue
+        try:
+            v = json.loads(t[0] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(v, dict) or "sure" not in v:
+            continue
+        reasons = [str(x)[:160] for x in (v.get("reasons") or [])][:12]
+        conn.execute("UPDATE device_attempts SET verdict_sure=?, verdict_reasons=? WHERE id=? AND verdict_sure IS NULL",
+                     (1 if v.get("sure") else 0, json.dumps(reasons), aid))
+    conn.commit()
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1486,6 +1515,7 @@ MIGRATIONS = [
     (54, "device_queue",                m0054_device_queue),
     (55, "trial_marks",                 m0055_trial_marks),
     (56, "job_types",                   m0056_job_types),
+    (57, "trial_verdict_backfill",      m0057_trial_verdict_backfill),
 ]
 
 
