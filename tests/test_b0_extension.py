@@ -852,7 +852,8 @@ GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventD
   first: document.getElementById('first_name').value, email: document.getElementById('email').value,
   cv: window.__uploaded || '',
   worked: document.querySelector('#c1').dataset.v || '', right: document.querySelector('#c2').dataset.v || '',
-  city: document.querySelector('#c3').dataset.v || '', nda: document.getElementById('nda').value})})
+  city: document.querySelector('#c3').dataset.v || '', country: document.querySelector('#c4').dataset.v || '',
+  nda: document.getElementById('nda').value})})
   .then(() => { document.body.innerHTML = '<h2>Thank you for applying.</h2>'; })">
 <label for="first_name">First Name*</label><input id="first_name" type="text">
 <label for="last_name">Last Name*</label><input id="last_name" type="text">
@@ -866,6 +867,8 @@ GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventD
   <div class="select__control" id="c2"><div class="sv">Select...</div><input id="q2" role="combobox" aria-expanded="false" type="text"></div></div>
 <label for="addr">Address Line 1*</label><input id="addr" type="text">
 <label for="nda">Please Review the NDA and indicate your agreement by typing your full name below*</label><input id="nda" type="text" aria-required="true">
+<div><label for="q4">Country*</label>
+  <div class="select__control" id="c4"><div class="sv">Select...</div><input id="q4" role="combobox" aria-expanded="false" type="text"></div></div>
 <div><label for="q3">Location (City)</label>
   <div class="select__control" id="c3"><div class="sv">Select...</div><input id="q3" role="combobox" aria-expanded="false" type="text"></div></div>
 <button type="submit">Submit application</button></form>
@@ -883,13 +886,17 @@ document.getElementById('resume').addEventListener('change', async e => {
 // Location is a search box: no options until something is typed (BigID's live form:
 // 0 options when read, "Tel Aviv, Israel" after typing).
 const OPTS = {q1: () => ['Yes', 'No'], q2: () => ['Yes', 'No'],
-              q3: () => document.getElementById('q3').value.trim() ? ['Tel Aviv, Israel'] : []};
+              q3: () => document.getElementById('q3').value.trim() ? ['Tel Aviv, Israel'] : [],
+              // Greenhouse's phone Country list (Rubrik's live form, 2026-12-07): 244
+              // countries, United States first, Israel at index 107.
+              q4: () => ['United States +1'].concat(Array.from({length: 106}, (_, i) => 'Country ' + i + ' +' + (100 + i)),
+                         ['Israel +972'], Array.from({length: 136}, (_, i) => 'Land ' + i + ' +' + (300 + i)))};
 document.getElementById('q3').addEventListener('input', () => {
   const lb = document.getElementById('react-select-q3-listbox'); if (!lb) return; lb.innerHTML = '';
   for (const t of OPTS.q3()) { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t;
     o.onclick = () => { const c = document.getElementById('c3'); c.querySelector('.sv').textContent = t; c.dataset.v = t; lb.remove(); }; lb.appendChild(o); }
 });
-for (const id of ['q1', 'q2', 'q3']) {
+for (const id of ['q1', 'q2', 'q3', 'q4']) {
   const inp = document.getElementById(id), ctl = inp.closest('.select__control'); let down = false;
   ctl.addEventListener('mousedown', () => { down = true; });
   ctl.addEventListener('mouseup', () => {
@@ -919,8 +926,13 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
             return {}
         qs = json.loads(prompt.split("Questions (JSON array): ", 1)[1].split("\n\nReturn ONLY", 1)[0])
         return [{"selector": q["selector"], "value": "No" if "previously" in q["label"] else
-                 "Tel Aviv-Yafo" if "Location" in q["label"] else "Eran Ganot" if "NDA" in q["label"] else "Yes", "confidence": "high"}
-                for q in qs if "previously" in q["label"] or "legal right" in q["label"] or "Location" in q["label"] or "NDA" in q["label"]]
+                 "Tel Aviv-Yafo" if "Location" in q["label"] else "Eran Ganot" if "NDA" in q["label"] else
+                 "Israel +972" if "Country" in q["label"] else "Yes", "confidence": "high"}
+                for q in qs if "previously" in q["label"] or "legal right" in q["label"] or "Location" in q["label"]
+                or "NDA" in q["label"]
+                # Like the live answerer (prompt: a list answer MUST be one of the options):
+                # it marked Country unsure when Israel was not among the options it got.
+                or ("Country" in q["label"] and (not q.get("options") or "Israel +972" in q["options"]))]
     monkeypatch.setattr(_ae, "_claude_json", fake)
     monkeypatch.setattr(_ae, "extract_applicant_data", lambda text, email, fallback_name="": {"email": email})
     import ratelimit
@@ -951,6 +963,9 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
     # Rubrik, 2026-12-01: a long question that mentions "full name" is a question, not
     # the name field - 0.11.1 never asked it and left the required NDA empty.
     assert got["nda"] == "Eran Ganot", got
+    # 2026-12-07: the extension sent only the first 40 of 244 countries, Israel was not
+    # among them, and the answer ("Israel +972") was dropped as not a listed option.
+    assert got["country"] == "Israel +972", got
     # The CV diagnostic travels in the trace: which input took the file and that it held it.
     c = stack["db"].get_db()
     cvt = c.execute("SELECT data FROM device_traces WHERE step='cv' ORDER BY id DESC LIMIT 1").fetchone()
@@ -962,6 +977,7 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
     v = c.execute("SELECT verdict_sure, verdict_reasons FROM device_attempts ORDER BY id DESC LIMIT 1").fetchone()
     c.close()
     assert v["verdict_sure"] == 0 and "Address Line 1" in v["verdict_reasons"], dict(v)
+    assert "Country" not in v["verdict_reasons"], dict(v)
     assert "uploadFile" not in v["verdict_reasons"] and "no CV" not in v["verdict_reasons"], dict(v)
 
 
