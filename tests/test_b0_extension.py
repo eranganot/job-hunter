@@ -185,6 +185,12 @@ def test_b0_extension_fills_submits_and_reports_sent(stack, users, tmp_path, mon
     assert 'filename="cv.pdf"' not in body
     assert 'name="auth"' in body and "Yes" in body
     assert (job["status"], job["applied_via"]) == ("applied", "device")
+    # The report comes from the /thanks page, which never saw the fill: the verdict
+    # worked out on the form still travels with it (2026-12-07, Greenhouse/Lever).
+    c = stack["db"].get_db()
+    v = c.execute("SELECT verdict_sure FROM device_attempts ORDER BY id DESC LIMIT 1").fetchone()
+    c.close()
+    assert v["verdict_sure"] is not None, dict(v)
 
 
 COMEET_JOB = "https://www.comeet.com/jobs/acme-b0/22.001/senior-pm/AB.123"
