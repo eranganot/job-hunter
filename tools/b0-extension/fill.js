@@ -242,7 +242,12 @@
   async function comboOptions(el) {
     if (ghControl(el)) {
       await ghOpen(el);
-      const t = ghOptions(el).map(o => clean(o.textContent)).filter(Boolean).slice(0, 40);
+      // The whole list (2026-12-07): Greenhouse's phone Country has 244 entries with
+      // Israel at 107; sending the first 40 made the answerer mark Country unsure on
+      // most Greenhouse forms. A list too long to send goes as none - the answer is
+      // free and ghPick types it to narrow the list (as it does for Location).
+      const all = [...new Set(ghOptions(el).map(o => clean(o.textContent)).filter(Boolean))];
+      const t = all.length > 300 ? [] : all;
       ghClose(el);
       await new Promise(r => setTimeout(r, 150));
       return t;
