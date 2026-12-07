@@ -239,6 +239,21 @@ def test_fantastic_request_and_parse(monkeypatch):
     assert out[0]["company"] == "Gamma" and out[0]["posted_at"] == "2026-11-09"
 
 
+@pytest.mark.parametrize("fields, want", [
+    # both present (until 2027-02-22): the new field wins
+    ({"locations_normalized": ["Herzliya, Tel Aviv, Israel"],
+      "locations_derived": ["Herzliya, Tel-Aviv District, Israel"]}, "Herzliya, Tel Aviv, Israel"),
+    # after the removal: the city must not silently become plain "Israel"
+    ({"locations_normalized": ["Haifa, Haifa, Israel"]}, "Haifa, Haifa, Israel"),
+    ({"locations_normalized": None, "locations_derived": ["Tel Aviv-Yafo, Israel"]}, "Tel Aviv-Yafo, Israel"),
+    ({"locations_normalized": None}, "Israel"),
+])
+def test_fantastic_reads_the_normalized_location(monkeypatch, fields, want):
+    monkeypatch.setenv("FANTASTIC_JOBS_API_KEY", "fk")
+    _stub_http(monkeypatch, [dict({"id": 1, "title": "VP Product", "url": "https://x.example/1"}, **fields)], [])
+    assert paidpool._fetch_fantastic(["VP Product"], 5)[0]["location"] == want
+
+
 def test_fantastic_key_alias_is_accepted(monkeypatch):
     monkeypatch.delenv("FANTASTIC_JOBS_API_KEY", raising=False)
     monkeypatch.setenv("FANTASTIC_API_KEY", "alias")

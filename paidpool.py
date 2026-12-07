@@ -286,7 +286,9 @@ def _fetch_fantastic(titles, limit):
     rows = data if isinstance(data, list) else (data or {}).get("jobs") or (data or {}).get("data") or []
     out = []
     for j in rows:
-        locs = j.get("locations_derived") or []
+        # locations_derived is removed by the provider on 2027-02-22; the new field
+        # went live 2026-12-07 and leads. The old one is only a fallback until then.
+        locs = j.get("locations_normalized") or j.get("locations_derived") or []
         out.append({"provider_job_id": str(j.get("id") or ""), "title": j.get("title") or "",
                     "company": j.get("organization") or "",
                     "location": (locs[0] if locs else "Israel") or "Israel",
