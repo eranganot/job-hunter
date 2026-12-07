@@ -1418,6 +1418,17 @@ def m0055_trial_marks(conn):
     conn.commit()
 
 
+def m0056_job_types(conn):
+    """Full-time / part-time / temporary (2026-12-07, jobtype.py): the user's choice
+    ('[]' = any type, which is where every existing user stays), and what a paid
+    source says about a pooled job. Idempotent."""
+    if not _has_column(conn, "user_profiles", "job_types"):
+        conn.execute("ALTER TABLE user_profiles ADD COLUMN job_types TEXT DEFAULT '[]'")
+    if not _has_column(conn, "paid_pool_jobs", "employment_type"):
+        conn.execute("ALTER TABLE paid_pool_jobs ADD COLUMN employment_type TEXT")
+    conn.commit()
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1474,6 +1485,7 @@ MIGRATIONS = [
     (53, "pick_links",                  m0053_pick_links),
     (54, "device_queue",                m0054_device_queue),
     (55, "trial_marks",                 m0055_trial_marks),
+    (56, "job_types",                   m0056_job_types),
 ]
 
 

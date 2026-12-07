@@ -200,6 +200,11 @@
       "since": "2026-10-25",
       "what": "board links say where they open",
       "needle": "Open on "
+    },
+    {
+      "since": "2026-12-07",
+      "what": "job type can be chosen (Job preferences and setup)",
+      "needle": "With none chosen, you get every type"
     }
   ]
 }

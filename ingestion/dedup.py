@@ -247,6 +247,8 @@ class Deduplicator:
             if m.posted_at and (earliest is None or m.posted_at < earliest):
                 earliest = m.posted_at
 
+        if not canon.employment_type:
+            canon.employment_type = next((m.employment_type for m in members if m.employment_type), None)
         canon.sources = provs
         canon.duplicate_count = len(members)
         canon.full_description = best_desc

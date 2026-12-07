@@ -40,6 +40,7 @@ try:
 except ImportError:                    # pragma: no cover - tz database missing
     _LOCAL = timezone(timedelta(hours=2))
 
+import jobtype
 import log as _log
 print = _log.make_print(__name__)  # noqa: A001 - see log.py
 
@@ -250,7 +251,8 @@ def _fetch_theirstack(titles, limit):
                     "location": j.get("location") or j.get("short_location") or "Israel",
                     "url": j.get("final_url") or j.get("url") or j.get("source_url") or "",
                     "description": (j.get("description") or "")[:4000],
-                    "posted_at": str(j.get("date_posted") or "")[:10]})
+                    "posted_at": str(j.get("date_posted") or "")[:10],
+                    "employment_type": jobtype.declared_in(j)})
     return out
 
 
@@ -269,7 +271,8 @@ def _fetch_hirebase(titles, limit):
                     "company": j.get("company_name") or "", "location": loc or "Israel",
                     "url": j.get("application_link") or j.get("job_board_link") or "",
                     "description": (j.get("description") or "")[:4000],
-                    "posted_at": str(j.get("date_posted") or "")[:10]})
+                    "posted_at": str(j.get("date_posted") or "")[:10],
+                    "employment_type": jobtype.declared_in(j)})
     return out
 
 
@@ -293,7 +296,8 @@ def _fetch_fantastic(titles, limit):
                     "company": j.get("organization") or "",
                     "location": (locs[0] if locs else "Israel") or "Israel",
                     "url": j.get("url") or "", "description": (j.get("description_text") or "")[:4000],
-                    "posted_at": str(j.get("date_posted") or "")[:10]})
+                    "posted_at": str(j.get("date_posted") or "")[:10],
+                    "employment_type": jobtype.declared_in(j)})
     return out
 
 
@@ -314,7 +318,8 @@ def _fetch_apify(titles, limit):
                     # applyUrl can be the hiring company's own page (The owner's direct-link rule)
                     "url": j.get("applyUrl") or j.get("url") or "",
                     "description": (j.get("description") or "")[:4000],
-                    "posted_at": str(j.get("postedDate") or "")[:10]})
+                    "posted_at": str(j.get("postedDate") or "")[:10],
+                    "employment_type": jobtype.declared_in(j)})
     return out
 
 
@@ -431,11 +436,11 @@ def _store(conn, name, jobs):
         pid = j.get("provider_job_id") or j["url"]
         cur = conn.execute(
             "INSERT INTO paid_pool_jobs (provider, provider_job_id, title, company, location, url, "
-            "description, posted_at, fetched_at) VALUES (?,?,?,?,?,?,?,?,?) "
+            "description, posted_at, fetched_at, employment_type) VALUES (?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT (provider, provider_job_id) DO NOTHING",
             (name, pid[:200], j["title"][:300], (j.get("company") or "")[:200],
              (j.get("location") or "")[:200], j["url"][:1000], j.get("description") or "",
-             j.get("posted_at") or "", at))
+             j.get("posted_at") or "", at, j.get("employment_type") or ""))
         added += max(cur.rowcount or 0, 0)
     conn.commit()
     return added
@@ -551,10 +556,11 @@ def jobs_for_search(conn, now=None) -> list:
     scoring decide what reaches each user."""
     since = ((now or _now()) - timedelta(days=POOL_MAX_AGE_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
     rows = conn.execute(
-        "SELECT provider, title, company, location, url, description FROM paid_pool_jobs "
+        "SELECT provider, title, company, location, url, description, employment_type FROM paid_pool_jobs "
         "WHERE fetched_at >= ? ORDER BY fetched_at DESC", (since,)).fetchall()
     return [{"title": r[1], "company": r[2] or "", "location": r[3] or "", "url": r[4],
-             "description": r[5] or "", "source": SOURCE_NAME.get(r[0], r[0])} for r in rows]
+             "description": r[5] or "", "employment_type": r[6] or "",
+             "source": SOURCE_NAME.get(r[0], r[0])} for r in rows]
 
 
 def status(conn, now=None) -> dict:
