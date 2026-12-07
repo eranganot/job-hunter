@@ -318,7 +318,7 @@ def test_the_wiring_behind_the_contract_shipped_too():
     those controls: a label can render perfectly while the field it is meant to
     save was never wired, and the contract could not tell the difference."""
     js = _bundle_js()
-    for needle in ("linkedin_url", "schedule_frequency",
+    for needle in ("linkedin_url", "job_types", "schedule_frequency",
                    "search_day_of_week", "apply_day_of_week", "notification_channel"):
         assert needle in js, "%r is missing - a control ships without its wiring" % needle
 

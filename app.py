@@ -52,6 +52,7 @@ import schedlock
 import paidpool
 import gemini
 import jobqueue
+import jobtype
 import searchcache
 import opsalerts
 import fakeai
@@ -2396,6 +2397,7 @@ def run_job_search(user_id: int, by_user: bool = False):
             except Exception:
                 titles, keywords, locations = [], [], ["Tel Aviv"]
             if not locations: locations = ["Tel Aviv"]
+            job_types = jobtype.clean(profile["job_types"])   # [] = any type
             # NOTE: no hardcoded title default. If the user has no target titles,
             # leave the list empty so the title filter does not restrict to a single
             # role (previously this forced everyone into "Senior Product Manager").
@@ -2753,7 +2755,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                             with _lk:
                                 all_raw.append({"job_title": t, "company": company_name,
                                                 "location": loc, "url": jurl,
-                                                "description": desc, "full_description": full_desc, "source": "lever"})
+                                                "description": desc, "full_description": full_desc, "source": "lever",
+                                                "employment_type": jobtype.declared_in(cats)})
                     # -- Query SmartRecruiters boards --
                     def _query_sr(slug, company_name):
                         data = _get_json(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?limit=100")
@@ -2770,7 +2773,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                                 all_raw.append({"job_title": t, "company": company_name,
                                                 "location": loc, "url": jurl,
                                                 "description": t, "full_description": t,
-                                                "source": "smartrecruiters"})
+                                                "source": "smartrecruiters",
+                                                "employment_type": jobtype.declared_in(j)})
                     _search_mark(user_id, "setup+discovery")
                     # -- Run all API queries in parallel --
                     print(f"[search] Querying {len(_GH_COMPANIES)} Greenhouse + {len(_LV_COMPANIES)} Lever + {len(_SR_COMPANIES)} SmartRecruiters boards...")
@@ -2886,7 +2890,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                     _li_tally = _SourceTally("linkedin")
                     import urllib.parse as _urp2
                     import html as _html_li
-                    for _li_kw in titles_[:5]:
+                    for _li_kw in jobtype.queries(titles_, job_types):
                         try:
                             _li_q = _urp2.quote(_li_kw)
                             _li_l = _urp2.quote("Israel")
@@ -3015,7 +3019,21 @@ def run_job_search(user_id: int, by_user: bool = False):
                     _search_mark(user_id, "external+dedup")
                     print(f"[search] Pre-filter: {len(all_raw)} jobs from {len(_GH_COMPANIES)+len(_LV_COMPANIES)} ATS boards + external sources")
 
-                    if not all_raw:
+                    # -- Job type (jobtype.py): before scoring, so no AI time goes to jobs the
+                    #    user ruled out, and nothing is remembered about them - a changed
+                    #    choice finds them again. No choice = this does nothing.
+                    if job_types:
+                        try:
+                            _jt_asked, _jt_found = jobtype.fill_linkedin(all_raw, _linkedin_fetch, existing_urls)
+                            _jt_before = len(all_raw)
+                            all_raw = jobtype.keep(all_raw, job_types)
+                            print(f"[search] Job type {'+'.join(job_types)}: {_jt_before} -> {len(all_raw)} "
+                                  f"(LinkedIn pages read: {_jt_found} of {_jt_asked})")
+                        except Exception as _jt_err:
+                            print(f"[search] ERROR job type filter failed, nothing filtered: {_jt_err}")
+                        _search_mark(user_id, "job-type")
+
+                    if not all_raw and not job_types:
                         return []
 
                     # -- Score against user CV + preferences --
@@ -3379,7 +3397,9 @@ def run_job_search(user_id: int, by_user: bool = False):
                                 f'Candidate context — seniority: {_seniority_hint or "as in the CV"}; location: {_locs_str}. '
                                 + (f'Background: {_cv_snippet} ' if _cv_snippet else '')
                                 + 'Return ONLY a JSON array of up to 8 results. '
-                                'Each item: {"job_title":"...","company":"...","location":"...","url":"...","description":"2-3 sentences about the role"}'
+                                'Each item: {"job_title":"...","company":"...","location":"...","url":"...","description":"2-3 sentences about the role"'
+                                + (',"employment_type":"Full-time, Part-time or Temporary as the posting states, else empty"' if job_types else '')
+                                + '}'
                             )
                             try:
                                 _ws_body = _js2.dumps({
@@ -3407,7 +3427,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                             return []
 
                         # Build search queries: one per title + one broad seniority+location query
-                        _ws_queries = [f'{t} jobs in {_locs_str}' for t in titles_[:4]]
+                        _ws_queries = [f'{t} jobs in {_locs_str}' for t in jobtype.queries(titles_, job_types, limit=4)[:6]]
                         # Strip seniority prefixes from titles to avoid "Senior Senior PM" duplication
                         _level_words = {'senior', 'sr', 'sr.', 'lead', 'principal', 'staff', 'vp', 'director', 'head', 'vice', 'president', 'chief'}
                         _clean_titles = [
@@ -3435,6 +3455,7 @@ def run_job_search(user_id: int, by_user: bool = False):
 
                         print(f"[search] Web search: {len(_ws_queries)} queries → {len(_ws_raw)} raw results")
 
+                        _ws_raw = jobtype.keep(_ws_raw, job_types)
                         # Pass web search results through the same AI scorer (not just blindly add them)
                         # - only those the user has not seen (searchcache, 2026-11-24).
                         _ws_raw, _ws_known, _ws_rej = searchcache.split_unscored(_ws_raw, existing_urls, _rejected)
@@ -8645,6 +8666,12 @@ class Handler(BaseHTTPRequestHandler):
                 if field in data:
                     val = data[field]
                     kwargs[field] = json.dumps(val) if isinstance(val, list) else val
+            if "job_types" in data:
+                val = data["job_types"]
+                if not isinstance(val, list) or any(v not in jobtype.ALL for v in val):
+                    self.send_json({"error": "job_types must be a list of: " + ", ".join(jobtype.ALL)}, 400)
+                    return
+                kwargs["job_types"] = json.dumps(jobtype.clean(val))
             for field in ("salary_min", "salary_max", "experience_years"):
                 if field in data:
                     kwargs[field] = int(data[field])

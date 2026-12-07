@@ -131,6 +131,7 @@ export type Me = {
   onboarding_complete?: number | null;
   onboarding_dismissed?: number | null;
   job_titles?: string | string[] | null;
+  job_types?: string | string[] | null;
   keywords?: string | string[] | null;
   locations?: string | string[] | null;
   linkedin_url?: string | null;

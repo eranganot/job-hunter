@@ -327,6 +327,7 @@ class NormalizedJob(BaseModel):
             description=d.get("description") or "",
             full_description=d.get("full_description") or d.get("description") or "",
             posted_at=_coerce_date(d.get("publish_date") or d.get("posted_at")),
+            employment_type=d.get("employment_type") or None,
             apply_type=infer_apply_type(url, source),
             source=source,
             source_label=(d.get("source") or "").strip(),
@@ -354,6 +355,7 @@ class CanonicalJob(BaseModel):
     description: str = ""
     full_description: str = ""
     posted_at: Optional[date] = None
+    employment_type: Optional[str] = None  # the source's own words (jobtype.py reads them)
     apply_type: ApplyType = ApplyType.UNKNOWN
 
     primary_source: JobSource = JobSource.UNKNOWN
@@ -372,6 +374,7 @@ class CanonicalJob(BaseModel):
             title=job.title, company=job.company, location=job.location,
             url=job.url, description=job.description,
             full_description=job.full_description, posted_at=job.posted_at,
+            employment_type=job.employment_type,
             apply_type=job.apply_type, primary_source=job.source,
             source_label=job.source_label,
             sources=[job.provenance()], duplicate_count=1, dedup_confidence=1.0,
@@ -389,6 +392,7 @@ class CanonicalJob(BaseModel):
             "full_description": self.full_description or self.description or "",
             "source": self.source_label or self.primary_source.value,
             "publish_date": self.posted_at.isoformat() if self.posted_at else None,
+            "employment_type": self.employment_type or "",
             # observability extras (ignored by old code, handy for debugging/UI)
             "_duplicate_count": self.duplicate_count,
             "_sources_seen": [p.source.value for p in self.sources],

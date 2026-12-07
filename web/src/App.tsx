@@ -3605,6 +3605,7 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
   const [titles, setTitles] = useState<string[]>(parse(me.job_titles));
   const [keywords, setKeywords] = useState<string[]>(parse(me.keywords));
   const [locations, setLocations] = useState<string[]>(() => { const l = parse(me.locations); return l.length ? l : ["Tel Aviv"]; });
+  const [jobTypes, setJobTypes] = useState<string[]>(parse(me.job_types));
   const [cvName, setCvName] = useState<string>(me.cv_filename || "");
   const [cvRead, setCvRead] = useState(false);
   const [filled, setFilled] = useState<string[]>([]);
@@ -3642,8 +3643,8 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
   const finish = async (dismissed: boolean) => {
     setFinishing(true);
     try {
-      if (titles.length || keywords.length || locations.length) {
-        await api.saveProfile({ job_titles: titles, keywords, locations });
+      if (titles.length || keywords.length || locations.length || jobTypes.length) {
+        await api.saveProfile({ job_titles: titles, keywords, locations, job_types: jobTypes });
       }
       await api.saveSchedule({
         // Daily at the account's hour (11:00 unless changed); Settings changes it.
@@ -3741,6 +3742,7 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
               <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Briefcase className="w-4 h-4 text-[#ffd766]" />Job titles</h3><TagInput tone="landing" value={titles} onChange={setTitles} noun="title" example="Product Manager" /></div>
               <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Sparkles className="w-4 h-4 text-[#ffd766]" />Skills &amp; keywords</h3><TagInput tone="landing" value={keywords} onChange={setKeywords} noun="skill" example="SQL" /></div>
               <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><MapPin className="w-4 h-4 text-[#ffd766]" />Locations</h3><TagInput tone="landing" value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+              <div><h3 id="job-type-setup-h" className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Clock className="w-4 h-4 text-[#ffd766]" />Job type</h3><JobTypePicker tone="landing" labelledBy="job-type-setup-h" value={jobTypes} onChange={setJobTypes} /></div>
             </div>
             <p className="text-xs text-[#8ba593] mt-5">I search every day and bring you up to 7 picks a day. You can change when in Settings.</p>
             <div className="flex gap-2 mt-4">
@@ -4211,11 +4213,45 @@ function YourData({ me }: { me: any }) {
   );
 }
 
+/* Full-time / part-time / temporary, any number of them (jobtype.py holds the rules).
+   Nothing chosen = any type, which is where everyone starts. */
+const JOB_TYPES: [string, string][] = [["full_time", "Full-time"], ["part_time", "Part-time"], ["temporary", "Temporary"]];
+function JobTypePicker({ value, onChange, labelledBy, tone }: { value: string[]; onChange: (v: string[]) => void; labelledBy: string; tone?: "landing" }) {
+  const land = tone === "landing";
+  const on = land ? "bg-[#ffd766] border-[#ffd766] text-[#1f1a05]" : "bg-indigo-600 border-indigo-600 text-white";
+  const off = land ? "border-[#2c4a3c] hover:border-[#fbf6e6] text-[#fbf6e6]" : "bg-gray-800 border-gray-700 hover:bg-gray-700 text-gray-200";
+  const others = value.length > 0 && !value.includes("full_time");
+  return (
+    <div>
+      <div role="group" aria-labelledby={labelledBy} className="flex flex-wrap gap-2">
+        {JOB_TYPES.map(([key, label]) => {
+          const sel = value.includes(key);
+          return (
+            <button key={key} type="button" aria-pressed={sel}
+              onClick={() => onChange(sel ? value.filter((v) => v !== key) : [...value, key])}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-1.5 ${sel ? on : off}`}>
+              {sel && <CheckCircle className="w-4 h-4" />}{label}
+            </button>
+          );
+        })}
+      </div>
+      <p className={`text-xs mt-2 ${land ? "text-[#8ba593]" : "text-gray-400"}`}>
+        {value.length === 0 ? "Choose one or more. With none chosen, you get every type." : [
+          value.includes("temporary") && "Temporary includes contract, freelance and maternity cover.",
+          others && "Jobs that don't state a type count as full-time, so expect fewer matches.",
+          !land && "Applies to new searches.",
+        ].filter(Boolean).join(" ")}
+      </p>
+    </div>
+  );
+}
+
 function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () => void; initialTab?: SettingsTab }) {
   const parseTitles = (v: any): string[] => { if (!v) return []; if (Array.isArray(v)) return v; try { const a = JSON.parse(v); return Array.isArray(a) ? a : String(v).split(",").map((s) => s.trim()).filter(Boolean); } catch { return String(v).split(",").map((s) => s.trim()).filter(Boolean); } };
   const [titles, setTitles] = useState<string[]>(parseTitles(me.job_titles));
   const [keywords, setKeywords] = useState<string[]>(parseTitles(me.keywords));
   const [locations, setLocations] = useState<string[]>(parseTitles(me.locations));
+  const [jobTypes, setJobTypes] = useState<string[]>(parseTitles(me.job_types));
   const [fullName, setFullName] = useState(me.name || "");
   const [linkedin, setLinkedin] = useState(me.linkedin_url || "");
   const [phone, setPhone] = useState(me.phone || "");
@@ -4291,7 +4327,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
   const save = async () => {
     setSaving(true); setSaved(false);
     try {
-      await api.saveProfile({ name: fullName, phone, linkedin_url: linkedin, job_titles: titles, keywords, locations,
+      await api.saveProfile({ name: fullName, phone, linkedin_url: linkedin, job_titles: titles, keywords, locations, job_types: jobTypes,
                               sponsorship_local: sponsorLocal, sponsorship_abroad: sponsorAbroad });
       await api.saveApplicationAnswers({
         salary_expectation_min: salaryMin.trim() ? Number(salaryMin.replace(/,/g, "")) : null,
@@ -4414,6 +4450,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Briefcase className="w-5 h-5 text-indigo-400" />Job Titles</h3><TagInput value={titles} onChange={setTitles} noun="title" example="VP Product" /></div>
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Sparkles className="w-5 h-5 text-indigo-400" />Key Skills & Keywords</h3><TagInput value={keywords} onChange={setKeywords} noun="skill" example="experimentation" /></div>
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><MapPin className="w-5 h-5 text-indigo-400" />Preferred Locations</h3><TagInput value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+          <div><h3 id="job-type-h" className="font-semibold text-white mb-3 flex items-center gap-2"><Clock className="w-5 h-5 text-indigo-400" />Job Type</h3><JobTypePicker labelledBy="job-type-h" value={jobTypes} onChange={setJobTypes} /></div>
           </>)}
           {tab === "cv" && (<>
           <div>

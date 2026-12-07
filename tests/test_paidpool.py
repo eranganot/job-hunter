@@ -221,7 +221,7 @@ def test_hirebase_request_and_parse(monkeypatch):
     assert seen[0]["headers"]["x-api-key"] == "hk"
     assert out[0] == {"provider_job_id": "abc", "title": "Director of Product", "company": "Beta Ltd",
                       "location": "Herzliya, Israel", "url": "https://beta.example/apply",
-                      "description": "", "posted_at": "2026-11-07"}
+                      "description": "", "posted_at": "2026-11-07", "employment_type": ""}
 
 
 def test_fantastic_request_and_parse(monkeypatch):
