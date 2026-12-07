@@ -22,6 +22,7 @@ import random
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 import db as database
 
@@ -112,6 +113,21 @@ def user_for(headers) -> dict | None:
         conn.close()
 
 
+_GH_BOARD = re.compile(r"^https?://(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io/(?:embed/job_app\?for=)?([A-Za-z0-9_-]+)/jobs/(\d+)")
+
+
+def open_url(url: str) -> str:
+    """Where the extension opens a job. A Greenhouse board link goes straight to
+    Greenhouse's own form (job-boards.greenhouse.io/embed/job_app): Rubrik's
+    board link redirects to rubrik.com, which draws its own form and posts it to
+    rubrik.com/bin/greenhouse/submitForm - no Greenhouse page, so the extension
+    never ran there (2026-12-01). The embed form is the same application."""
+    m = _GH_BOARD.match(url or "")
+    if m:
+        return "https://job-boards.greenhouse.io/embed/job_app?for=%s&token=%s" % (m.group(1), m.group(2))
+    return url
+
+
 def jobs(user_id: int) -> list:
     """The user's approved jobs, with what the server prepared for each."""
     import apply_engine as ae
@@ -130,7 +146,8 @@ def jobs(user_id: int) -> list:
             prepared = []
         url = r["url"] or ""
         out.append({"id": r["id"], "title": r["title"], "company": r["company"], "url": url,
-                    "system": ae.ats_name(url), "route": ae.apply_route(url),
+                    "open_url": open_url(url),
+                    "system": ext_system(url), "route": ae.apply_route(url),
                     "apply_status": r["apply_status"] or "", "apply_error": r["apply_error"] or "",
                     "prepared": prepared if isinstance(prepared, list) else []})
     return out
@@ -210,7 +227,7 @@ def record(user_id: int, data: dict) -> dict:
         conn.execute(
             "INSERT INTO device_attempts (user_id, job_id, system, device, pressed_by, outcome, site_status, "
             "detail, url, created_at, verdict_sure, verdict_reasons) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (user_id, job_id, ae.ats_name(job["url"] or ""), str(data.get("device") or "")[:40], pressed,
+            (user_id, job_id, ext_system(job["url"] or ""), str(data.get("device") or "")[:40], pressed,
              outcome, str(data.get("site_status") or "")[:40], str(data.get("detail") or "")[:500],
              str(data.get("url") or "")[:500], _now(), v_sure, v_reasons))
         # Its turn in an Apply all batch is over, whatever the outcome (B1.1).
@@ -227,6 +244,15 @@ def record(user_id: int, data: dict) -> dict:
         conn.commit()
     finally:
         conn.close()
+    try:
+        import analytics
+        _ev = {"via": "device", "outcome": str(outcome)[:30], "ats": (ae.ats_name(job["url"] or "") or "other")[:30],
+               "pressed_by": str(pressed)[:20]}
+        analytics.track(user_id, "apply_attempted", _ev)
+        if outcome == "sent":
+            analytics.track(user_id, "job_applied", _ev)
+    except Exception as _ae_exc:
+        print("[device] analytics not sent: %s" % _ae_exc)
     if outcome == "sent":
         database.log_activity(user_id, "job_applied", "Sent from %s (%s pressed Submit): job %s"
                               % (str(data.get("device") or "device")[:40], pressed, job_id))
@@ -234,6 +260,25 @@ def record(user_id: int, data: dict) -> dict:
 
 
 LINK_SYSTEMS = ("Comeet", "Lever", "SmartRecruiters", "Greenhouse")
+
+# A company careers page that embeds Comeet's form ends in the Comeet position
+# code: zenity.io/careers/.../senior-product-manager/57.47E (2026-12-06, the page
+# loads comeet.co/jobs/19.000/57.47E/apply in a frame); also seen on Gett
+# (/careers/C2.47D/), SuperPlay (/careers-position/04.47A/), Buildots (/careers/00.F6D/).
+_COMEET_CODE = re.compile(r"/[0-9A-F]{2}\.[0-9A-F]{3}/?$")
+
+
+def ext_system(url: str) -> str:
+    """The form system the extension would meet at this link."""
+    import apply_engine as ae
+    system = ae.ats_name(url or "")
+    if system == "Company site" and _COMEET_CODE.search(urlparse(url).path or ""):
+        return "Comeet"
+    return system
+
+
+def is_ext_system(url: str) -> bool:
+    return ext_system(url) in LINK_SYSTEMS
 
 
 def _page_meta(url: str) -> dict:
@@ -298,9 +343,9 @@ def add_by_link(user_id: int, url: str) -> dict:
     url = (url or "").strip()
     if not url.lower().startswith("https://"):
         return {"ok": False, "error": "Paste the job's https:// link."}
-    system = ae.ats_name(url)
+    system = ext_system(url)
     if system not in LINK_SYSTEMS:
-        return {"ok": False, "error": "Only Comeet, Lever and SmartRecruiters links are part of this test (this one is %s)." % system}
+        return {"ok": False, "error": "Only Comeet, Lever, SmartRecruiters and Greenhouse links are part of this test (this one is %s)." % system}
     conn = database.get_db()
     try:
         old = conn.execute("SELECT id, title, company, status FROM jobs WHERE user_id=? AND url=?", (user_id, url)).fetchone()
@@ -420,7 +465,7 @@ def _why_not(conn, user_id: int, job) -> str:
     import apply_engine as ae
     if job["status"] != "approved":
         return "not in your queue"
-    if ae.ats_name(job["url"] or "") not in LINK_SYSTEMS:
+    if not is_ext_system(job["url"] or ""):
         return "the extension can't fill this system yet"
     if conn.execute("SELECT 1 FROM device_attempts WHERE user_id=? AND job_id=? AND outcome='sent'",
                     (user_id, job["id"])).fetchone():

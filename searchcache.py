@@ -57,6 +57,19 @@ def parallel_batches():
         return 3
 
 
+def parallel_batches_first():
+    """Scoring calls at once for a user's FIRST search (1-6, default 6).
+
+    Day 1 (2026-12-01): a first search has nothing to skip, so it scores every job it
+    collected (567-1,814 seen) in calls of 20 before the user sees a single pick;
+    at 3 at a time that was 261 s of a 364 s wait. Same calls and cost, run side by
+    side. JH_SCORE_PARALLEL_FIRST=3 puts it back."""
+    try:
+        return max(1, min(6, int(os.environ.get("JH_SCORE_PARALLEL_FIRST", "6"))))
+    except ValueError:
+        return 6
+
+
 def profile_signature(profile_text, cv_size=0):
     """Everything the score depends on that the user can change."""
     raw = "%s|%s" % (profile_text or "", int(cv_size or 0))

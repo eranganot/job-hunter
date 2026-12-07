@@ -61,6 +61,8 @@ THANKS = "<html><body><h3>Thank you for applying</h3></body></html>"
 def _run(stack, users, tmp_path, job_url, pattern, handler, prepared, mode="B", as_eran=None, cover_letter=None,
          profile=None):
     """Pair the extension, open the job in run B, return (attempt row, job row)."""
+    import ratelimit
+    ratelimit.reset_all()          # every run pairs again; the pairing limit is per address
     db = stack["db"]
     uid = _user_id(db, "admin@example.test")
     jid = _new_job(db, uid, title="Senior PM", company="Acme B0")
@@ -255,6 +257,51 @@ def test_b0_run_a_comeet_submit_eran_presses_is_reported_from_comeets_answer(sta
                     [{"label": "First name", "value": "Dana"}], mode="A", as_eran=eran_presses)
     assert (row["outcome"], row["site_status"], row["pressed_by"]) == ("sent", "200", "user"), row
     assert job["applied_via"] == "device"
+
+
+# Zenity, 2026-12-06: the company's own careers page, whose link ends in the Comeet
+# position code, with Comeet's form already in a comeet.co frame. Job Hunter called it
+# "Company site" and never offered it to the extension.
+COMEET_EMBED_TOP = """<html><body><h1>Senior Product Manager at Acme</h1>
+<iframe src="https://www.comeet.co/jobs/19.000/57.47E/apply?token=t&embedded=true" style="width:600px;height:500px"></iframe></body></html>"""
+
+
+def test_b1_comeet_form_inside_a_company_careers_page_goes_through_the_extension(stack, users, tmp_path):
+    import device
+    url = "https://careers.acme-b1.com/careers/hybrid-tel-aviv/senior-product-manager/57.47E"
+    assert device.ext_system(url) == "Comeet" and device.is_ext_system(url)
+    assert device.ext_system("https://careers.acme-b1.com/careers/12345") == "Company site"
+
+    loads = []
+
+    def site(route, request):
+        u = request.url
+        loads.append(u[:60])
+        if "careers-api" in u:
+            return route.fulfill(status=200, content_type="application/json", body='{"status":200}')
+        if "comeet.co/" in u:
+            return route.fulfill(status=200, content_type="text/html", body=COMEET_FORM)
+        route.fulfill(status=200, content_type="text/html", body=COMEET_EMBED_TOP)
+
+    def eran_presses(tab):
+        for _ in range(60):
+            f = next((f for f in tab.frames if "://www.comeet.co/" in f.url), None)
+            v = f.evaluate("document.querySelector('#fn') && document.querySelector('#fn').value") if f else None
+            if v == "Dana":
+                f.evaluate("fetch('/careers-api/2.0/company/x/positions/y/apply', {method: 'POST', body: '{}'})")
+                return
+            tab.wait_for_timeout(500)
+        raise AssertionError("the form was never filled: loads %s" % loads)
+
+    row, job = _run(stack, users, tmp_path, url, ["https://careers.acme-b1.com/**", "https://www.comeet.co/**"], site,
+                    [{"label": "First name", "value": "Dana"}], mode="A", as_eran=eran_presses)
+    assert (row["outcome"], row["site_status"], row["pressed_by"]) == ("sent", "200", "user"), row
+    c = stack["db"].get_db()
+    assert c.execute("SELECT system FROM device_attempts ORDER BY id DESC LIMIT 1").fetchone()["system"] == "Comeet"
+    c.close()
+    # The stand-in loads the page twice (the extension's own load, then the routed
+    # one): the second form frame could only fill once the dead claim was released.
+    assert loads.count(loads[1]) >= 2, loads
 
 
 def test_the_popup_adds_a_job_by_its_link(stack, users, monkeypatch):
@@ -797,23 +844,36 @@ def _ae_mod():
 GH_JOB = "https://job-boards.greenhouse.io/acme-b1/jobs/777"
 GH_FORM = """<html><body><h1>Senior PM</h1><form id="f" onsubmit="event.preventDefault(); fetch('/acme-b1/jobs/777/submit', {method: 'POST', body: JSON.stringify({
   first: document.getElementById('first_name').value, email: document.getElementById('email').value,
-  cv: (document.getElementById('resume').files[0] || {}).name,
+  cv: window.__uploaded || '',
   worked: document.querySelector('#c1').dataset.v || '', right: document.querySelector('#c2').dataset.v || '',
-  city: document.querySelector('#c3').dataset.v || ''})})
+  city: document.querySelector('#c3').dataset.v || '', nda: document.getElementById('nda').value})})
   .then(() => { document.body.innerHTML = '<h2>Thank you for applying.</h2>'; })">
 <label for="first_name">First Name*</label><input id="first_name" type="text">
 <label for="last_name">Last Name*</label><input id="last_name" type="text">
 <label for="email">Email*</label><input id="email" type="text">
+<div class="file-upload" data-allow-s3="true"><div class="upload-label">Resume/CV*</div>
 <label for="resume">Attach</label><input id="resume" type="file" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">
+<span id="cvname"></span><p class="helper-text--error" id="cverr"></p></div>
 <div><label for="q1">Have you ever previously worked for Acme?*</label>
   <div class="select__control" id="c1"><div class="sv">Select...</div><input id="q1" role="combobox" aria-expanded="false" type="text"></div></div>
 <div><label for="q2">Do you have the legal right to work in Israel?*</label>
   <div class="select__control" id="c2"><div class="sv">Select...</div><input id="q2" role="combobox" aria-expanded="false" type="text"></div></div>
 <label for="addr">Address Line 1*</label><input id="addr" type="text">
+<label for="nda">Please Review the NDA and indicate your agreement by typing your full name below*</label><input id="nda" type="text" aria-required="true">
 <div><label for="q3">Location (City)</label>
   <div class="select__control" id="c3"><div class="sv">Select...</div><input id="q3" role="combobox" aria-expanded="false" type="text"></div></div>
 <button type="submit">Submit application</button></form>
 <script>
+// Greenhouse uploads the CV with details fetched after the page opens (Rubrik,
+// 2026-12-01): a file attached before they arrive fails with its own error, is not
+// kept, and the error stays on screen even after a later upload works.
+let uploader;
+setTimeout(() => fetch('/uncacheable_attributes/presigned_fields?fields[]=resume').then(() => { uploader = {uploadFile: async () => {}}; }), 5000);
+document.getElementById('resume').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await uploader.uploadFile(f); } catch (err) { document.getElementById('cverr').textContent = err.message; return; }
+  window.__uploaded = f.name; document.getElementById('cvname').textContent = f.name;
+});
 // Location is a search box: no options until something is typed (BigID's live form:
 // 0 options when read, "Tel Aviv, Israel" after typing).
 const OPTS = {q1: () => ['Yes', 'No'], q2: () => ['Yes', 'No'],
@@ -853,8 +913,8 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
             return {}
         qs = json.loads(prompt.split("Questions (JSON array): ", 1)[1].split("\n\nReturn ONLY", 1)[0])
         return [{"selector": q["selector"], "value": "No" if "previously" in q["label"] else
-                 "Tel Aviv-Yafo" if "Location" in q["label"] else "Yes", "confidence": "high"}
-                for q in qs if "previously" in q["label"] or "legal right" in q["label"] or "Location" in q["label"]]
+                 "Tel Aviv-Yafo" if "Location" in q["label"] else "Eran Ganot" if "NDA" in q["label"] else "Yes", "confidence": "high"}
+                for q in qs if "previously" in q["label"] or "legal right" in q["label"] or "Location" in q["label"] or "NDA" in q["label"]]
     monkeypatch.setattr(_ae, "_claude_json", fake)
     monkeypatch.setattr(_ae, "extract_applicant_data", lambda text, email, fallback_name="": {"email": email})
     import ratelimit
@@ -875,19 +935,28 @@ def test_b1_greenhouse_form_is_filled_and_its_dropdowns_answered(stack, users, t
             tr = [tuple(r) for r in c.execute("SELECT step, substr(data,1,300) FROM device_traces ORDER BY id DESC LIMIT 10").fetchall()]
             c.close()
             raise AssertionError("dropdowns not all answered: %s; trace %s" % (tab.evaluate("[...document.querySelectorAll('.select__control')].map(c => c.dataset.v || '')"), tr))
-        tab.wait_for_function("document.getElementById('resume').files.length === 1", timeout=20000)
+        tab.wait_for_function("!!window.__uploaded", timeout=30000)
         tab.click("button[type=submit]")
 
     row, job = _run(stack, users, tmp_path, GH_JOB, "https://job-boards.greenhouse.io/**", gh, [], mode="A", as_eran=eran)
     assert row["outcome"] == "sent", row
     got = sent[0]
     assert got["worked"] == "No" and got["right"] == "Yes" and got["city"] == "Tel Aviv, Israel" and got["cv"] and got["email"], got
+    # Rubrik, 2026-12-01: a long question that mentions "full name" is a question, not
+    # the name field - 0.11.1 never asked it and left the required NDA empty.
+    assert got["nda"] == "Eran Ganot", got
+    # The CV diagnostic travels in the trace: which input took the file and that it held it.
+    c = stack["db"].get_db()
+    cvt = c.execute("SELECT data FROM device_traces WHERE step='cv' ORDER BY id DESC LIMIT 1").fetchone()
+    c.close()
+    assert cvt and json.loads(cvt["data"])["input"] == "resume" and json.loads(cvt["data"])["shown"] is True, cvt and cvt["data"]
     # B1 trial: its own verdict travels with the attempt - the address it could not
     # fill means "would have come back to you" (2026-11-29).
     c = stack["db"].get_db()
     v = c.execute("SELECT verdict_sure, verdict_reasons FROM device_attempts ORDER BY id DESC LIMIT 1").fetchone()
     c.close()
     assert v["verdict_sure"] == 0 and "Address Line 1" in v["verdict_reasons"], dict(v)
+    assert "uploadFile" not in v["verdict_reasons"] and "no CV" not in v["verdict_reasons"], dict(v)
 
 
 # BigID, 2026-11-29: Greenhouse's form inside the company's own careers page. The
@@ -1003,3 +1072,78 @@ def test_b1_3_the_app_page_sees_the_extension_and_starts_apply_all(stack, users,
                 document.body.appendChild(f); setTimeout(() => res(got), 1500); })""") is False
         finally:
             ctx.close()
+
+
+def test_b1_a_page_with_no_known_form_does_not_hold_the_batch(stack, users, tmp_path):
+    """Rubrik (2026-12-01): a careers page with its own form - the extension never
+    ran there and the batch waited until the owner closed the tab. Now it leaves
+    that job to him in its open tab and opens the next one."""
+    import ratelimit
+    ratelimit.reset_all()
+    db = stack["db"]
+    uid = _user_id(db, "admin@example.test")
+    c = db.get_db()
+    c.execute("UPDATE jobs SET status='passed' WHERE user_id=? AND status='approved'", (uid,))
+    c.commit(); c.close()
+    own = "https://careers.ownform-b1.com/job?gh_jid=91"
+    lever = "https://jobs.lever.co/acme-b1w/7101"
+    ids = []
+    for n, u in enumerate((own, lever)):
+        jid = _new_job(db, uid, title="Watch PM %d" % n, company="Watch Co %d" % n)
+        c = db.get_db(); c.execute("UPDATE jobs SET status='approved', url=? WHERE id=?", (u, jid)); c.commit(); c.close()
+        ids.append(jid)
+
+    def routes(route, request):
+        u = request.url
+        if "ownform-b1" in u:
+            return route.fulfill(status=200, content_type="text/html", body="<form><input name=x><button>Apply</button></form>")
+        body = THANKS if u.endswith("/thanks") else APPLY if u.endswith("/apply") else POSTING
+        route.fulfill(status=200, content_type="text/html", body=body)
+
+    code = json.loads(users["admin"].get("/api/admin/device-code")[2])["code"]
+    ext = tempfile.mkdtemp()
+    shutil.copytree(EXT, ext, dirs_exist_ok=True)
+    m = json.load(open(os.path.join(ext, "manifest.json")))
+    m["host_permissions"].append("http://127.0.0.1/*")
+    json.dump(m, open(os.path.join(ext, "manifest.json"), "w"))
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(
+            tempfile.mkdtemp(), executable_path=CHROME, headless=False,
+            args=["--headless=new", "--no-sandbox", f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+        try:
+            ctx.route("https://careers.ownform-b1.com/**", routes)
+            ctx.route("https://jobs.lever.co/**", routes)
+            try:
+                sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+            except Exception:
+                pytest.skip("this Chrome does not load unpacked extensions")
+            popup = ctx.new_page()
+            popup.goto(f"chrome-extension://{sw.url.split('/')[2]}/popup.html")
+            popup.click("summary")
+            popup.fill("#server", "http://127.0.0.1:%d" % stack["port"])
+            popup.fill("#code", code)
+            popup.click("#pairBtn")
+            popup.wait_for_selector("#applyAll:has-text('Apply all (2)')", timeout=20000)
+            popup.click("#applyAll")
+            first = None
+            for _ in range(60):
+                first = next((p for p in ctx.pages if "ownform-b1" in p.url), None)
+                if first:
+                    break
+                ctx.pages[0].wait_for_timeout(250)
+            assert first, [p.url for p in ctx.pages]
+            first.goto(own)                       # routed, like the other tests' first load
+            second = None
+            for _ in range(160):                  # 25 s after the page loaded, then the next job
+                second = next((p for p in ctx.pages if "7101" in p.url), None)
+                if second:
+                    break
+                ctx.pages[0].wait_for_timeout(250)
+            assert second, "the batch waited on a page with no form it knows"
+            assert not first.is_closed(), "the job left to Eran must stay open"
+        finally:
+            ctx.close()
+    c = db.get_db()
+    out = c.execute("SELECT outcome FROM device_queue WHERE job_id=?", (ids[0],)).fetchone()["outcome"]
+    c.close()
+    assert out.startswith("not filled"), out

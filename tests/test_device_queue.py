@@ -116,3 +116,17 @@ def test_trial_marks_record_the_verdict_and_the_owners_mark(stack, users):
     # Only the accounts allowed the extension, and only their own attempts.
     assert users["a"].get("/api/device/trial")[0] == 403
     assert users["a"].post_json("/api/device/trial/%d" % items[j2]["id"], {"mark": "right"})[0] == 403
+
+
+def test_greenhouse_board_links_open_greenhouses_own_form():
+    """Rubrik (2026-12-01): its board link redirects to rubrik.com, which draws its
+    own form - the extension never ran. Greenhouse's embed form is the same job."""
+    import device as dev
+    e = "https://job-boards.greenhouse.io/embed/job_app?for=%s&token=%s"
+    assert dev.open_url("https://boards.greenhouse.io/rubrik/jobs/8398158") == e % ("rubrik", "8398158")
+    assert dev.open_url("https://job-boards.greenhouse.io/tenableinc/jobs/5491896008") == e % ("tenableinc", "5491896008")
+    assert dev.open_url("https://job-boards.eu.greenhouse.io/acme/jobs/12?gh_src=x") == e % ("acme", "12")
+    # No board name in the link: unchanged (the careers page may embed the form itself).
+    assert dev.open_url("https://www.payoneer.com/careers/position/8355118/?gh_jid=8355118") == \
+        "https://www.payoneer.com/careers/position/8355118/?gh_jid=8355118"
+    assert dev.open_url("https://jobs.lever.co/acme/abc") == "https://jobs.lever.co/acme/abc"

@@ -45,6 +45,12 @@ FAMILIES = (
     ("marketing", "Marketing", "שיווק",
      r"\b(marketing|growth manager|growth marketer|content manager|content writer|seo|ppc|performance manager|"
      r"brand manager|social media|demand generation|user acquisition)\b"),
+    # Data Science (the owner, 2 Dec 2026: Data Science groups want their own list, apart from
+    # analysts and data engineers). Before "data" so a Data Scientist lands here.
+    ("datascience", "Data Science", "דאטה סיינס",
+     r"\b(data scientists?|data science|machine learning|ml engineer|ml researcher|ai engineer|ai researcher|"
+     r"research scientist|applied scientist|computer vision|nlp|deep learning|llm|"
+     r"algorithms? (?:engineer|developer|researcher)|algo (?:engineer|developer|researcher))\b"),
     ("data", "Data & Analytics", "דאטה ואנליטיקה",
      r"\b(data analyst|data scientist|data engineer|data science|analytics|bi developer|bi analyst|"
      r"business intelligence|machine learning|ml engineer|ai engineer|research scientist)\b"),
@@ -64,6 +70,10 @@ FAMILIES = (
      r"customer support|support engineer|solutions engineer|solution engineer|pre-?sales)\b"),
 )
 _COMPILED = tuple((k, en, he, re.compile(p, re.I)) for k, en, he, p in FAMILIES)
+# Which wording each family gets this week (_turn) goes by this index, not by its place in
+# FAMILIES, so adding a family never changes the wording the others are on mid-week.
+_TURN_INDEX = {"design": 0, "marketing": 1, "data": 2, "qa": 3, "devops": 4, "product": 5,
+               "software": 6, "customer": 7, "mixed": 8, "datascience": 9}
 
 
 def family_of(title: str):
@@ -169,9 +179,17 @@ def pick(rows, list_max: int = LIST_MAX, per_company: int = PER_COMPANY):
     return listed, skipped
 
 
-def _link(base: str, source: str, medium: str, family: str) -> str:
-    return base.rstrip("/") + "/?" + urlencode({"utm_source": source, "utm_medium": medium,
-                                                "utm_campaign": "noas_picks", "utm_content": family})
+def group_tag(text) -> str:
+    """A short, safe tag naming one Facebook group (the owner, 6 Dec 2026: "which group
+    brought the sign-ups?"). Lowercase letters, digits, '-', '_' and '.', at most 40."""
+    return re.sub(r"[^a-z0-9_.\-]", "", str(text or "").strip().lower())[:40]
+
+
+def _link(base: str, source: str, medium: str, family: str, term: str = "") -> str:
+    q = {"utm_source": source, "utm_medium": medium, "utm_campaign": "noas_picks", "utm_content": family}
+    if term:
+        q["utm_term"] = term          # the group, so Admin -> Sources splits sign-ups per group
+    return base.rstrip("/") + "/?" + urlencode(q)
 
 
 # The wording around the list. Two voices: "page" is the Job Hunter page speaking as Noa
@@ -247,7 +265,7 @@ def link_id(url: str, family: str, source: str, medium: str) -> str:
 
 
 def write_post(voice: str, lang: str, version: dict, label: str, label_he: str, roles: list,
-               base: str, family: str, links_out: list | None = None) -> str:
+               base: str, family: str, links_out: list | None = None, group: str = "") -> str:
     """One post: the version's opening, the roles, its closing, the sign-up link.
     The number in the text is the number of roles LISTED (at most LIST_MAX).
     Each role links through job-hunter.work/r/<id> (S3): the click is counted per role,
@@ -256,6 +274,12 @@ def write_post(voice: str, lang: str, version: dict, label: str, label_he: str, 
     fill = {"n": len(roles), "family": label, "family_he": label_he}
     sep = " | " if lang == "he" else ", "
     source, medium = _PLACES[(voice, lang)]
+    # A group tag (Facebook group posts only) gives the post its own links: the job clicks
+    # count under "facebook/group/<tag>" and the sign-up link carries utm_term=<tag>.
+    # No tag = exactly the links as before, so earlier posts keep their counts.
+    term = group_tag(group) if (source, medium) == ("facebook", "group") else ""
+    if term:
+        medium = medium + "/" + term
     lines = [version[lang + "_open"].format(**fill), ""]
     for r in roles:
         rid = link_id(r["url"], family, source, medium)
@@ -263,7 +287,8 @@ def write_post(voice: str, lang: str, version: dict, label: str, label_he: str, 
             links_out.append({"id": rid, "url": r["url"], "title": r["title"], "company": r["company"],
                               "family": family, "source": source, "medium": medium})
         lines += ["\u2022 %s%s%s" % (r["title"], sep, r["company"]), base.rstrip("/") + "/r/" + rid, ""]
-    lines += [version[lang + "_close"].format(**fill), _link(base, source, medium, family)]
+    lines += [version[lang + "_close"].format(**fill),
+              _link(base, source, medium.split("/")[0], family, term)]
     return "\n".join(lines)
 
 
@@ -319,32 +344,33 @@ def instagram_caption(version: dict, label: str, label_he: str, roles: list) -> 
 
 
 def _family_out(i: int, key: str, en: str, he: str, roles: list, found: int, base_url: str,
-                week: int, shift: int) -> dict:
+                week: int, shift: int, group: str = "") -> dict:
     posts, links_out = [], []
     for voice in ("page", "personal"):
         v = _turn(voice, i, week, shift)
         for lang in ("he", "en"):
             posts.append({"voice": voice, "lang": lang, "version": v["key"],
-                          "text": write_post(voice, lang, v, en, he, roles, base_url, key, links_out)})
+                          "text": write_post(voice, lang, v, en, he, roles, base_url, key, links_out, group)})
     page = _turn("page", i, week, shift)
     return {"key": key, "label": en, "label_he": he, "found": found, "listed": len(roles), "roles": roles,
             "headline_en": headline("en", len(roles), en, he), "headline_he": headline("he", len(roles), en, he),
             "posts": posts, "instagram": instagram_caption(page, en, he, roles), "links": links_out}
 
 
-def build(rows, base_url: str, days: int = 7, week: int = 0, shift: int = 0) -> dict:
+def build(rows, base_url: str, days: int = 7, week: int = 0, shift: int = 0, group: str = "") -> dict:
     listed, skipped = pick(rows)
     families = []
     for i, (key, en, he, _p) in enumerate(FAMILIES):
         got = listed.get(key)
         if not got or len(got["roles"]) < MIN_ROLES:
             continue
-        families.append(_family_out(i, key, en, he, got["roles"], got["all"], base_url, week, shift))
+        families.append(_family_out(_TURN_INDEX.get(key, i), key, en, he, got["roles"], got["all"],
+                                    base_url, week, shift, group))
     families.sort(key=lambda f: -f["found"])
     mixed = mix(listed)
     if mixed:
-        out = _family_out(len(FAMILIES), MIXED[0], MIXED[1], MIXED[2], mixed,
-                          sum(f["found"] for f in families), base_url, week, shift)
+        out = _family_out(_TURN_INDEX[MIXED[0]], MIXED[0], MIXED[1], MIXED[2], mixed,
+                          sum(f["found"] for f in families), base_url, week, shift, group)
         out["label"], out["headline_en"] = "All role families", headline("en", len(mixed), "tech", "")
         families.insert(0, out)
     thin = sorted(({"key": k, "count": v["all"]} for k, v in listed.items() if len(v["roles"]) < MIN_ROLES),
@@ -353,7 +379,7 @@ def build(rows, base_url: str, days: int = 7, week: int = 0, shift: int = 0) -> 
             "considered": len(rows), "min_roles": MIN_ROLES, "list_max": LIST_MAX}
 
 
-def report(conn, base_url: str, days: int = 7, now=None, shift: int = 0) -> dict:
+def report(conn, base_url: str, days: int = 7, now=None, shift: int = 0, group: str = "") -> dict:
     """Read the last `days` days of found jobs, every account, and build the posts."""
     days = max(1, min(30, int(days or 7)))
     since = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
@@ -362,8 +388,10 @@ def report(conn, base_url: str, days: int = 7, now=None, shift: int = 0) -> dict
         "SELECT " + ", ".join(cols) + " FROM jobs "
         "WHERE found_date >= ? AND COALESCE(url, '') != '' "
         "ORDER BY found_date DESC LIMIT 5000", (since,)).fetchall()]
-    out = build(rows, base_url, days, week=(now or datetime.now(timezone.utc)).isocalendar()[1], shift=shift)
+    out = build(rows, base_url, days, week=(now or datetime.now(timezone.utc)).isocalendar()[1], shift=shift,
+                group=group)
     out["since"] = since
+    out["group"] = group_tag(group)
     save_links(conn, [l for f in out["families"] for l in f.pop("links", [])])
     out["clicks"] = clicks(conn)
     return out

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Download, X } from "lucide-react";
+import { track } from "./lib/analytics";
 
 // Shows a dismissible "Install app" pill when the browser offers installation
 // (Android Chrome fires `beforeinstallprompt`). Hidden once installed/standalone.
@@ -10,8 +11,8 @@ export function InstallPrompt() {
   useEffect(() => {
     const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone;
     if (standalone) return;
-    const onPrompt = (e: Event) => { e.preventDefault(); setDeferred(e); };
-    const onInstalled = () => { setDeferred(null); setHidden(true); };
+    const onPrompt = (e: Event) => { e.preventDefault(); setDeferred(e); track("pwa_install_offered"); };
+    const onInstalled = () => { setDeferred(null); setHidden(true); track("pwa_installed"); };
     window.addEventListener("beforeinstallprompt", onPrompt);
     window.addEventListener("appinstalled", onInstalled);
     return () => {
@@ -23,7 +24,7 @@ export function InstallPrompt() {
   if (!deferred || hidden) return null;
 
   const install = async () => {
-    try { deferred.prompt(); await deferred.userChoice; } catch {}
+    try { deferred.prompt(); const ch = await deferred.userChoice; track("pwa_install_answered", { outcome: ch?.outcome || "unknown" }); } catch {}
     setDeferred(null);
   };
 

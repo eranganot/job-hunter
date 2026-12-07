@@ -104,10 +104,13 @@ export type UiJob = {
 
 export type Me = {
   id: number;
+  // posthog-js settings for /app ({} = off / test account): web/src/lib/analytics.ts.
+  analytics?: { key?: string; host?: string; distinct_id?: string; internal?: boolean };
   name: string;
   email: string;
   // Setup ended and the first search has not finished (app.py /api/me).
   first_search_running?: boolean;
+  needs_cv_or_title?: boolean;   // A1: setup ended with no CV and no job title
   first_search_stage?: "queued" | "collect" | "score" | "check" | "save" | null;
   daily_picks?: { cap: number; today: number } | null;
   role?: string;
@@ -360,8 +363,8 @@ export const api = {
   adminTestAccount: () => request<{ exists: boolean; email: string; created?: string; onboarding_complete?: boolean; jobs?: number }>("/api/admin/test-account"),
   adminLifecycleTest: () => request<{ sent: string[]; errors: string[]; noa_from_set: boolean; eran_from_set: boolean; enabled: boolean }>("/api/admin/lifecycle-test", "POST", {}),
   adminResetTestAccount: () => request<{ success: boolean; email: string; password: string }>("/api/admin/test-account/reset", "POST", {}),
-  adminNoasPicks: (days = 7, shift = 0) => request<{
-    days: number; considered: number; min_roles: number; list_max: number;
+  adminNoasPicks: (days = 7, shift = 0, group = "") => request<{
+    group?: string; days: number; considered: number; min_roles: number; list_max: number;
     families: {
       key: string; label: string; label_he: string; found: number; listed: number; headline_en: string; headline_he: string; instagram: string;
       roles: { title: string; company: string; url: string }[];
@@ -369,7 +372,7 @@ export const api = {
     }[];
     too_few: { key: string; count: number }[];
     skipped: Record<string, number>;
-  }>(`/api/admin/noas-picks?days=${days}&shift=${shift}`),
+  }>(`/api/admin/noas-picks?days=${days}&shift=${shift}${group ? `&group=${encodeURIComponent(group)}` : ""}`),
   adminSupply: (days = 14) => request<{
     days: { day: string; families: Record<string, { found: number; postable: number }> }[];
     families: { key: string; label: string }[];

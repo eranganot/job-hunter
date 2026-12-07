@@ -21,7 +21,7 @@ import html
 OPERATOR = "Eran Ganot"
 OPERATOR_PLACE = "Ramat Gan, Israel"
 CONTACT = "support@job-hunter.work"
-EFFECTIVE = "17 November 2026"
+EFFECTIVE = "2 December 2026"
 
 # 2026-11-24 (launch finding F16): the landing's look - deep forest green, butter
 # yellow, Fraunces headings, Inter text, the green-and-yellow logo - instead of
@@ -230,7 +230,7 @@ _PRIVACY = f"""
   <li>Jobs found for you, their match scores and explanations, tailored CVs, cover letters, and the status and result of each application.</li>
   <li>A record of activity in your account (searches, applications, settings changes) and usage counts used to apply plan limits.</li>
   <li>Technical data: sign-in sessions, IP address and browser details in server logs, and error reports when something breaks.</li>
-  <li>Product analytics: which steps of the app you reach (for example signing up, uploading a CV, approving a first job, coming back on later days), recorded under a random-looking account number, never your name, email or CV. On our public pages, visits are counted too; analytics cookies are set only if you accept them.</li>
+  <li>Product analytics: which steps of the app you reach (for example signing up, uploading a CV, approving a first job, coming back on later days), recorded under a random-looking account number, never your name, email or CV; and how much each of Noa's AI tasks for you cost to run (which task, its size and time, never its content). If you accept analytics cookies, also which screens of the app and our pages you open, which buttons and links you click and where on the screen, and how far you scroll; never what you type or the text of your CV. On our public pages, visits are counted too. Analytics cookies are set only if you accept them.</li>
   <li>Ad measurement, only if you accepted cookies on our public pages: Meta's own cookie identifiers from your browser, kept with your account so that signing up and approving a first job can be reported to Meta as results of our ads, together with a one-way scrambled code (hash) of your email address.</li>
 </ul>
 <p>We do not ask for, and ask you not to include in your CV or answers, sensitive information such as health, religion or political views unless you choose to share it with employers.</p>
@@ -242,7 +242,7 @@ _PRIVACY = f"""
   <tr><td>Sending service emails: confirming your address, password resets, changes to these policies</td><td>Contract; legitimate interest</td></tr>
   <tr><td>Sending offers and news about Job Hunter by email, only if you ticked the box for it at sign-up or in Settings. Every such email says "פרסומת" (advertisement) in its subject and has a link to stop them</td><td>Your consent; you can withdraw it at any time in Settings or with that link</td></tr>
   <tr><td>Security, preventing abuse, applying usage limits, fixing errors</td><td>Legitimate interest in a secure, working service</td></tr>
-  <tr><td>Improving the Service using aggregated statistics and product analytics (for example, how many sign-ups reach a first search, which pages and campaigns bring people who stay, how often pass reasons recur)</td><td>Legitimate interest; for analytics cookies on our public pages, your consent</td></tr>
+  <tr><td>Improving the Service using aggregated statistics and product analytics (for example, how many sign-ups reach a first search, which pages and campaigns bring people who stay, how often pass reasons recur)</td><td>Legitimate interest; for analytics cookies on our pages and in the app, your consent</td></tr>
   <tr><td>Measuring our own advertising on Facebook and Instagram: counting visits to our public pages, sign-ups and first approved jobs that followed an ad</td><td>Your consent, given on the cookie banner; you can withdraw it at any time (section 8)</td></tr>
   <tr><td>Meeting legal obligations and handling legal claims</td><td>Legal obligation; legitimate interest</td></tr>
 </table></div>
@@ -261,7 +261,7 @@ _PRIVACY = f"""
   <tr><td>Resend</td><td>Sending email (confirmation, password reset, notifications)</td><td>Email address, message content</td></tr>
   <tr><td>Cloudflare</td><td>The job-hunter.work domain, network delivery and forwarding mail sent to our support address</td><td>IP address and request data; support emails</td></tr>
   <tr><td>Google (Gmail)</td><td>The mailbox that receives support messages</td><td>Your support messages and email address</td></tr>
-  <tr><td>PostHog (EU region)</td><td>Product analytics: counting visits and which steps of the app people reach</td><td>Pseudonymous account number and events in the app; on public pages, page visits and the campaign link you came from (with analytics cookies only if you accept them); IP addresses are not stored</td></tr>
+  <tr><td>PostHog (EU region)</td><td>Product analytics: counting visits, which steps of the app people reach, and (with your consent) which screens and buttons are used</td><td>Pseudonymous account number and events in the app; the size, time and cost of AI tasks (not their content); page and screen visits with the browser's name and version (user agent), clicks with their position on the screen, scroll depth and the campaign link you came from (with analytics cookies only if you accept them); IP addresses are not stored</td></tr>
   <tr><td>Meta Platforms Ireland (Facebook, Instagram)</td><td>Measuring our own ads, only if you clicked Accept on the cookie banner: whether a visit led to a sign-up and to a first approved job</td><td>Meta's cookie identifiers (<code>_fbp</code>, <code>_fbc</code>), IP address, browser details, the page address, three events (page view, sign-up, first approved job) and, with the last two, your email address as a one-way scrambled code (a SHA-256 hash), which Meta can match to an account that uses the same email. Never your name, your email in readable form, your CV or anything about your jobs. Meta also uses this data for its own purposes under its own privacy policy</td></tr>
   <tr><td>Sentry (EU region)</td><td>Error reports when something breaks</td><td>Technical details of the error, account identifier; stack-frame variables are not sent</td></tr>
   <tr><td>Your browser's push service (Google, Apple, Mozilla, Microsoft)</td><td>Push notifications, if you turn them on</td><td>A device push address, notification text</td></tr>
@@ -303,7 +303,7 @@ _PRIVACY = f"""
 <p>For anything you cannot do in the app, email <a href="mailto:{CONTACT}">{CONTACT}</a>. We answer within 30 days. You can also complain to a data protection authority: in Israel, the Privacy Protection Authority; in the EU, the authority in your country.</p>
 
 <h2>8. Cookies and local storage</h2>
-<p>We use what the Service needs to work. Analytics cookies and Meta's ad-measurement cookies are set only if you click Accept on the banner on our public pages. To change your answer, use "Cookie choices" at the bottom of our home page: "No thanks" stops both and removes Meta's cookies from your browser. If you accepted, signing up and approving your first job are also reported to Meta from our server, with those cookie values and a one-way scrambled code (hash) of your email address.</p>
+<p>We use what the Service needs to work. Analytics cookies and Meta's ad-measurement cookies are set only if you click Accept on the banner on our public pages; in the app, analytics cookies are set only if you click Accept on the app's own question, and you can change that answer at any time in Settings. To change your answer on our public pages, use "Cookie choices" at the bottom of our home page: "No thanks" stops both and removes Meta's cookies from your browser. If you accepted, signing up and approving your first job are also reported to Meta from our server, with those cookie values and a one-way scrambled code (hash) of your email address.</p>
 <div class="tbl"><table>
   <tr><th>Name</th><th>What it does</th><th>Lasts</th></tr>
   <tr><td><code>session</code></td><td>Keeps you signed in</td><td>Signs you out after 14 days without use (the cookie itself expires after 30)</td></tr>
@@ -312,7 +312,7 @@ _PRIVACY = f"""
   <tr><td>Local storage: <code>jh_notify_nudge</code>, <code>jh_vapid_key</code></td><td>Remember whether we asked about notifications, and the push setup</td><td>Until you clear them</td></tr>
   <tr><td>Session storage: <code>jh.nav</code></td><td>Remembers which screen and tab you were on, so a refresh keeps your place</td><td>Until you close the app</td></tr>
   <tr><td>Session storage: <code>jh.admin</code> (admins only)</td><td>Remembers which part of the Admin page was open</td><td>Until you close the app</td></tr>
-  <tr><td>PostHog: a cookie and local storage named <code>ph_&lt;project key&gt;_posthog</code></td><td>Analytics on our public pages, only after you click Accept on the banner. If you click No thanks, only that choice is stored, and visits are counted without cookies.</td><td>Up to 1 year, or until you clear them</td></tr>
+  <tr><td>PostHog: a cookie and local storage named <code>ph_&lt;project key&gt;_posthog</code></td><td>Analytics on our public pages and in the app, only after you click Accept on the banner or the app's question. If you click No thanks, only that choice is stored, and visits are counted without cookies.</td><td>Up to 1 year, or until you clear them</td></tr>
   <tr><td>Meta: cookies <code>_fbp</code> and <code>_fbc</code>; local storage <code>jh_ads_ok</code></td><td>Measuring our own ads on Facebook and Instagram, only after you click Accept on the banner. <code>_fbc</code> is set only when you arrived from one of our ads; <code>jh_ads_ok</code> remembers your answer, so we do not ask again.</td><td>90 days for the cookies; <code>jh_ads_ok</code> until you clear it</td></tr>
   <tr><td>App cache (service worker)</td><td>Lets the app load quickly and install on your device</td><td>Until the next app version</td></tr>
 </table></div>

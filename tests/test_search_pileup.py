@@ -136,6 +136,45 @@ def test_parallelism_is_bounded(monkeypatch):
     assert searchcache.parallel_batches() == 3
 
 
+def test_a_first_search_scores_six_at_a_time_by_default(monkeypatch):
+    # Day 1 (2026-12-01): user 33's first search spent 261 s of 364 s scoring 763 jobs
+    # 3 calls at a time. A first search now runs 6; every other search keeps 3.
+    monkeypatch.delenv("JH_SCORE_PARALLEL_FIRST", raising=False)
+    monkeypatch.delenv("JH_SCORE_PARALLEL", raising=False)
+    assert searchcache.parallel_batches_first() == 6
+    assert searchcache.parallel_batches() == 3
+    monkeypatch.setenv("JH_SCORE_PARALLEL_FIRST", "3")          # the undo switch
+    assert searchcache.parallel_batches_first() == 3
+    monkeypatch.setenv("JH_SCORE_PARALLEL_FIRST", "50")
+    assert searchcache.parallel_batches_first() == 6
+    monkeypatch.setenv("JH_SCORE_PARALLEL_FIRST", "x")
+    assert searchcache.parallel_batches_first() == 6
+
+
+def test_six_at_a_time_really_runs_six_calls_at_once():
+    import threading
+    live, peak, lock = [0], [0], threading.Lock()
+
+    def score(b):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        time.sleep(0.15)
+        with lock:
+            live[0] -= 1
+        return [b[0]["url"]]
+    out = searchcache.run_batches([_job(i) for i in range(240)], score, size=20, parallel=6)
+    assert peak[0] == 6
+    assert out == [[_job(i)["url"]] for i in range(0, 240, 20)]   # still in batch order
+
+
+def test_the_search_uses_the_first_search_parallelism_only_when_the_list_is_empty():
+    src = open(__file__.replace("tests/test_search_pileup.py", "app.py"), encoding="utf-8").read()
+    assert "_first_search = not existing_urls" in src
+    assert "searchcache.parallel_batches_first() if _first_search" in src
+    assert "size=20,\n                            parallel=_parallel)" in src
+
+
 # ── the queue ────────────────────────────────────────────────────────────────
 
 def test_a_first_search_goes_ahead_of_the_scheduled_batch(conn):

@@ -448,7 +448,13 @@ def check(user_id: int | None = None, cost: int = 1):
 
 
 def _record(user_id, purpose, model, prompt_tokens, output_tokens, total_tokens,
-            ok=True, error=""):
+            ok=True, error="", latency_s=0.0):
+    try:  # PostHog LLM analytics: metadata only (analytics.ai_generation), never raises
+        import analytics
+        analytics.ai_generation(user_id, purpose, model, prompt_tokens, output_tokens, latency_s,
+                                ok=ok, error=error, total_tokens=total_tokens)
+    except Exception as exc:
+        print("[gemini] WARNING analytics hook failed (non-fatal): %s" % exc)
     day = _today()
     with _LOCK:
         if day != _DAY:
@@ -558,6 +564,7 @@ def generate(body, *, purpose: str, user_id: int | None = None,
     url = "%s/%s:generateContent" % (API_BASE, model)
 
     last = None
+    _t0 = time.time()
     for attempt in range(retries + 1):
         try:
             req = urllib.request.Request(
@@ -566,7 +573,7 @@ def generate(body, *, purpose: str, user_id: int | None = None,
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
             p, o, t = _usage_from(result)
-            _record(user_id, purpose, model, p, o, t, ok=True)
+            _record(user_id, purpose, model, p, o, t, ok=True, latency_s=time.time() - _t0)
             return result
         except urllib.error.HTTPError as e:
             last = e
@@ -587,7 +594,7 @@ def generate(body, *, purpose: str, user_id: int | None = None,
             # classes, and more importantly a loop of failures is exactly what
             # a ceiling should stop - so failures are recorded too.
             _record(user_id, purpose, model, 0, 0, 0, ok=False,
-                    error="HTTP %s %s" % (e.code, body_txt))
+                    error="HTTP %s %s" % (e.code, body_txt), latency_s=time.time() - _t0)
             if is_billing_error(e.code, body_txt):
                 _until = _trip_billing_pause("HTTP %s %s" % (e.code, body_txt))
                 raise BillingExhausted(
@@ -600,7 +607,7 @@ def generate(body, *, purpose: str, user_id: int | None = None,
             if attempt < retries:
                 time.sleep(min(2 ** attempt, 8))
                 continue
-            _record(user_id, purpose, model, 0, 0, 0, ok=False, error=str(e))
+            _record(user_id, purpose, model, 0, 0, 0, ok=False, error=str(e), latency_s=time.time() - _t0)
             raise
     raise last  # pragma: no cover
 

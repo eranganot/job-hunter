@@ -10,6 +10,14 @@ Cloud (Railway):
     Run relay.py on your Mac to bridge scheduled tasks to the cloud.
 """
 
+# Railway runs `python app.py`, so this module is `__main__`. Without this line a
+# later `import app` (device.py does one) executes the whole file a SECOND time
+# as a separate module and registers every hook again - on 2026-12-01 each
+# signup sent the admin two Telegram alerts. Make `import app` return us.
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.modules.setdefault("app", _sys.modules["__main__"])
+
 import analytics
 import hmac
 import html as html_lib
@@ -128,34 +136,116 @@ def _funnel(user_id, step: str) -> bool:
     return first_time
 
 
-_ANALYTICS_SKIP: dict = {}
+_ANALYTICS_SKIP = analytics._SKIP     # same dict; tests clear it
 
 
 def _track(user_id, event: str, props: dict | None = None, **kw) -> None:
-    """Send a product-analytics event for a user (analytics.py), except for the
-    resettable test account. The admin's events carry internal=true so the
-    dashboard can leave them out."""
-    if not analytics.enabled() or not user_id:
-        return
+    """Send a product-analytics event for a user (analytics.track): never the
+    resettable test account or the probes; the admin's events carry
+    internal=true so the dashboard can leave them out."""
+    analytics.track(user_id, event, props, **kw)
+
+
+def _ats(url) -> str:
+    """Which application system a job URL is (for analytics breakdowns)."""
     try:
-        if user_id not in _ANALYTICS_SKIP:
-            c = database.get_db()
-            try:
-                r = c.execute("SELECT email, role FROM users WHERE id=?", (user_id,)).fetchone()
-            finally:
-                c.close()
-            import testaccount
-            _ANALYTICS_SKIP[user_id] = ("skip" if (not r or testaccount.is_test_address(r["email"]))
-                                        else "internal" if str(r["role"] or "") == "admin" else "")
-        mode = _ANALYTICS_SKIP[user_id]
-        if mode == "skip":
-            return
-        p = dict(props or {})
-        if mode == "internal":
-            p["internal"] = True
-        analytics.capture(user_id, event, p, **kw)
+        import apply_engine as _ae
+        return (_ae.ats_name(url or "") or "other")[:30]
     except Exception as exc:
-        print("[analytics] %s for user %s not sent: %s" % (event, user_id, exc))
+        print("[analytics] WARNING ats name unknown: %s" % exc)
+        return "other"
+
+
+def _track_apply(user_id, via: str, outcome: str, url: str = "", failure_type=None) -> None:
+    """An application attempt and, when it went out, `job_applied` - the KPI
+    the launch steers by. via: manual | engine | device. Never the URL."""
+    props = {"via": via, "outcome": outcome, "ats": _ats(url)}
+    if failure_type:
+        props["failure_type"] = str(failure_type)[:40]
+    if via != "manual":
+        _track(user_id, "apply_attempted", props)
+    if outcome in ("submitted", "confirmed", "sent", "applied") and via != "no_url":
+        _track(user_id, "job_applied", props)
+
+
+def _titles_of(raw) -> list:
+    raw = raw or ""
+    try:
+        return json.loads(raw) if str(raw).strip().startswith("[") else [t for t in str(raw).split(",") if t.strip()]
+    except ValueError:
+        return []
+
+
+def _can_search(user_id, job_titles_raw) -> bool:
+    """A1 (owner, Day 1 2026-12-01): Noa searches only with a CV or at least one job
+    title. Without either there is nothing to match against: user 34 skipped setup
+    with neither and his 11:00 search scored 1,814 jobs against nothing."""
+    if _titles_of(job_titles_raw):
+        return True
+    try:
+        return storage.has(user_id)
+    except Exception as exc:
+        print("[search] CV check failed for user %s, treating as no CV: %s" % (user_id, exc))
+        return False
+
+
+# Routes whose successful answer is a product event by itself (PostHog, 2026-12-01).
+# Fired after the reply, only for a signed-in user and only when the reply was a
+# success (status < 400 and no error / success:false / ok:false in a JSON body).
+# A handler can add properties with `self._jh_props = {...}`.
+ROUTE_EVENTS = {
+    ("POST", "/api/save-profile"): "profile_saved",
+    ("POST", "/api/save-schedule"): "schedule_saved",
+    ("POST", "/api/save-notifications"): "notifications_saved",
+    ("POST", "/api/settings/marketing"): "marketing_preference_saved",
+    ("POST", "/api/telegram/connect"): "telegram_connect_started",
+    ("POST", "/api/telegram/disconnect"): "telegram_disconnected",
+    ("POST", "/api/push/subscribe"): "push_subscribed",
+    ("POST", "/api/push/unsubscribe"): "push_unsubscribed",
+    ("POST", "/api/device/pair"): "device_paired",
+    ("POST", "/api/account/delete"): "account_deleted",
+    ("POST", "/api/support"): "support_message_sent",
+    ("POST", "/api/change-password"): "password_changed",
+    ("POST", "/api/analyze-cv"): "cv_analyzed",
+    ("POST", "/api/upload-cv"): "cv_file_uploaded",
+    ("POST", "/api/run-search"): "search_requested",
+    ("POST", "/api/run-apply"): "apply_run_requested",
+    ("POST", "/api/jobs/apply-selected"): "apply_selected_requested",
+    ("POST", "/api/jobs/bulk"): "jobs_bulk_action",
+    ("POST", "/api/blocklist"): "company_blocked",
+    ("POST", "/api/blocklist/remove"): "company_unblocked",
+    ("POST", "/api/dismiss-onboarding"): "onboarding_dismissed",
+    ("POST", "/api/application-answers"): "application_answers_saved",
+    ("POST", "/api/patterns/forget"): "learned_pattern_forgotten",
+    ("GET", "/api/me/export"): "data_exported",
+    ("GET", "/api/cv"): "cv_viewed",
+}
+ROUTE_EVENTS_RE = (
+    ("POST", re.compile(r"^/api/jobs/\d+/cover-letter$"), "cover_letter_generated"),
+    ("POST", re.compile(r"^/api/jobs/\d+/tailored-cv$"), "tailored_cv_action"),
+    ("POST", re.compile(r"^/api/jobs/\d+/apply-now$"), "apply_now_requested"),
+    ("POST", re.compile(r"^/api/jobs/\d+/answers$"), "job_answers_saved"),
+    ("GET", re.compile(r"^/api/jobs/\d+/tailored-cv\.docx$"), "tailored_cv_downloaded"),
+)
+
+
+def route_event(method: str, path: str):
+    ev = ROUTE_EVENTS.get((method, path))
+    if ev:
+        return ev
+    for m, rx, name in ROUTE_EVENTS_RE:
+        if m == method and rx.match(path):
+            return name
+    return None
+
+
+def _reply_ok(status, body) -> bool:
+    if not status or int(status) >= 400:
+        return False
+    if isinstance(body, dict):
+        if body.get("error") or body.get("success") is False or body.get("ok") is False:
+            return False
+    return True
 
 
 def _start_first_search(user_id) -> bool:
@@ -175,11 +265,10 @@ def _start_first_search(user_id) -> bool:
         finally:
             c.close()
         raw = (prof["job_titles"] if prof else "") or ""
-        try:
-            titles = json.loads(raw) if raw.strip().startswith("[") else [t for t in raw.split(",") if t.strip()]
-        except ValueError:
-            titles = []
-        if ran or not titles:
+        if ran:
+            return False
+        if not _can_search(user_id, raw):
+            print("[onboarding] user %s has no CV and no job titles: first search not started" % user_id)
             return False
         return bool(jobqueue.enqueue(user_id, "search", priority=jobqueue.PRIORITY_FIRST))
     except jobqueue.DailyCapReached as cap:
@@ -1785,7 +1874,7 @@ def _check_scheduled_jobs() -> None:
             rows = conn.execute(
                 "SELECT u.id, p.search_hour, p.apply_hour, "
                 "p.schedule_frequency, p.search_day_of_week, p.apply_day_of_week, p.weekdays_only, p.auto_apply_enabled, "
-                "u.role, u.plan, u.plan_until, u.plan_after, u.search_paused_at "
+                "u.role, u.plan, u.plan_until, u.plan_after, u.search_paused_at, p.job_titles "
                 "FROM users u JOIN user_profiles p ON p.user_id = u.id "
                 "WHERE u.is_active = 1"
             ).fetchall()
@@ -1808,6 +1897,13 @@ def _check_scheduled_jobs() -> None:
                     # Paused for inactivity (inactive.py): no scheduled search, no Gemini
                     # spend, until the user comes back.
                     run_search = _search_runs_today(freq, s_dow, wo, row[12], cur_dow)
+                    if run_search and not _can_search(uid, row[13]):
+                        # A1: no CV and no job title - nothing to match against, so
+                        # no run (and no 1,800-job scoring of nothing). The app asks
+                        # for one; adding it starts the first search (_start_first_search).
+                        run_search = False
+                        if now.minute == 0:
+                            print(f'[scheduler] user {uid} has no CV and no job titles; search skipped')
                     if run_search:
                         # Enqueued, not spawned: the queue's one-run-per-user rule
                         # is what stops a second instance double-firing the same
@@ -2305,6 +2401,9 @@ def run_job_search(user_id: int, by_user: bool = False):
             # role (previously this forced everyone into "Senior Product Manager").
             # Collection runs unfiltered and the CV-aware AI scoring decides fit.
             if not titles:
+                if not _can_search(user_id, profile["job_titles"]):
+                    print(f"[run-search] user {user_id} has no CV and no job titles - not searched")
+                    return
                 print(f"[run-search] user {user_id} has no target titles — running without title filter (CV-driven scoring)")
             today = datetime.now().strftime("%Y-%m-%d")
 
@@ -3221,11 +3320,17 @@ def run_job_search(user_id: int, by_user: bool = False):
                         _ats_jobs = _ats_jobs[:ATS_CAP]
                     _jobs_to_score = _ats_jobs + _other_jobs
                     _search_stage(user_id, "score")
+                    # A first search (nothing in the user's list yet) scores more at once:
+                    # the user is waiting on the "finding your first matches" screen.
+                    _first_search = not existing_urls
+                    _parallel = (searchcache.parallel_batches_first() if _first_search
+                                 else searchcache.parallel_batches())
                     print(f"[search] Scoring {len(_jobs_to_score)} jobs ({len(_ats_jobs)} ATS + {len(_other_jobs)} other), "
-                          f"{searchcache.parallel_batches()} batch(es) at a time")
+                          f"{_parallel} batch(es) at a time{' (first search)' if _first_search else ''}")
                     scored_jobs = []
                     for _kept in searchcache.run_batches(
-                            _jobs_to_score, lambda b: _keep_source(_score_batch(b, profile_text), b), size=20):
+                            _jobs_to_score, lambda b: _keep_source(_score_batch(b, profile_text), b), size=20,
+                            parallel=_parallel):
                         scored_jobs.extend(_kept)
                     _rej_urls = [u for _b, _k in _ai_answered for u in searchcache.rejected_in(_b, _k)]
                     if _rej_urls:
@@ -3866,6 +3971,11 @@ def run_job_search(user_id: int, by_user: bool = False):
                                             conn.close()
 
                                 _first_search = bool(_funnel(user_id, "first_search"))
+                                _track(user_id, "search_completed",
+                                       {"added": int(inserted or 0), "titles": len(titles), "first": _first_search,
+                                        "trigger": "manual" if by_user else "scheduled",
+                                        "locked": int(locked_n or 0), "held": int(held_n or 0),
+                                        "skipped_rejected_pattern": int(skipped_rej or 0)})
                                 if _first_search:
                                     _first_matches_email(user_id, inserted)
                                 database.log_activity(user_id, "jobs_searched", f"Found {inserted} new job(s) across {len(titles)} title search(es) ({skipped_rej} rejected-pattern matches skipped)"
@@ -4063,6 +4173,8 @@ def _supervised_live_apply(run, user, job, applicant, _cv_path, _jloc, out):
                          job["id"], user["id"]))
                 c3.commit(); c3.close()
                 out["persisted"] = True
+                _track_apply(user["id"], "engine", _st or "unknown", res.get("resolved_url") or job["url"] or "",
+                             res.get("apply_failure_type"))
             finally:
                 c3.close()
         except Exception as _e:
@@ -4367,6 +4479,7 @@ def run_job_apply(user_id: int) -> int:
                             )
                         c2.commit()
                         c2.close()
+                        _track_apply(user_id, "engine" if job_url else "no_url", apply_status, job_url or "", apply_failure_type)
 
                         database.log_activity(
                             user_id, "job_applied",
@@ -4432,7 +4545,7 @@ def run_job_apply(user_id: int) -> int:
                     try:
                         import device as _dev_sys
                         import apply_engine as _ae_sys
-                        _one_click = [j for j in manual_list if _ae_sys.ats_name(j.get("url") or "") in _dev_sys.LINK_SYSTEMS]
+                        _one_click = [j for j in manual_list if _dev_sys.is_ext_system(j.get("url") or "")]
                     except Exception as exc:  # noqa: BLE001 - the summary goes out without that line
                         _log.get("device").warning("one-click count for the summary: %s", exc)
                         _one_click = []
@@ -4585,6 +4698,7 @@ def _apply_one(user_id: int, job_id: int):
                     )
                 c2.commit()
                 c2.close()
+                _track_apply(user_id, "engine", apply_status, job["url"] or "", apply_failure_type)
 
                 database.log_activity(
                     user_id, "job_applied",
@@ -5394,6 +5508,7 @@ class Handler(BaseHTTPRequestHandler):
         # redirect all call it), so it is the one place the access line can
         # learn what status was actually sent.
         _log.set_status(code)
+        self._jh_status = code
         return BaseHTTPRequestHandler.send_response(self, code, *a, **kw)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
@@ -5435,6 +5550,7 @@ class Handler(BaseHTTPRequestHandler):
         return bool(user) and user.get("role") == "admin"
 
     def send_json(self, data, code: int = 200):
+        self._jh_body = data
         body = json.dumps(data, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -5622,6 +5738,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         with _log.request("GET", self.path, self.client_ip()):
+            _ev = self._route_event_start("GET")
             try:
                 self._do_GET_inner()
             except _CLIENT_GONE:
@@ -5636,6 +5753,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": GENERIC_500}, code=500)
                 except Exception:
                     pass
+            self._route_event_end(_ev)
 
     def _do_GET_inner(self):
         _fwd = _railway_forward(self.headers.get("Host", "") if self.headers else "", self.path)
@@ -5893,6 +6011,8 @@ class Handler(BaseHTTPRequestHandler):
                 _google_fail(_err or "Sign-in failed. Please try again."); return
             if _cookie_mkt == "1":   # ticked the offers box on the sign-up page
                 _save_marketing(_user["id"], True, "google")
+            if not _is_new:
+                _track(_user["id"], "user_logged_in", {"method": "google"})
             _token = auth.create_session(_user["id"])
             self.send_response(302)
             self.send_header("Set-Cookie", auth.make_session_cookie(_token))
@@ -5922,9 +6042,13 @@ class Handler(BaseHTTPRequestHandler):
                 _noa = (qs.get("noa") or [""])[0]
                 if _noa not in landing.NOA_VARIANTS:
                     _noa = random.choice(landing.NOA_VARIANTS)
-                analytics.capture_anonymous("landing_viewed", dict(analytics.clean_attribution(qs), noa=_noa,
-                                            referrer=urlparse(self.headers.get("Referer", "")).netloc[:80]),
-                                            self.headers.get("User-Agent", ""))
+                _lref = urlparse(self.headers.get("Referer", "")).netloc[:80]
+                analytics.capture_anonymous(
+                    "landing_viewed",
+                    dict(analytics.clean_attribution(qs), noa=_noa, referrer=_lref,
+                         nav=analytics.landing_nav(_lref, self.headers.get("Host", ""),
+                                                   os.environ.get("JH_PUBLIC_URL", ""))),
+                    self.headers.get("User-Agent", ""), ip=self.client_ip())
                 self.send_html(landing_html(_noa))
             return
 
@@ -6411,6 +6535,16 @@ class Handler(BaseHTTPRequestHandler):
             _resume_search(user["id"], "opened the app")      # a no-op unless paused for inactivity
             _mark_seen(user["id"])
             out = dict(user)
+            # posthog-js in /app (consent-gated in the browser, web/src/lib/analytics.ts).
+            # Empty for the test account and probes, like every server event.
+            try:
+                _am = analytics._mode_for(user["id"]) if analytics.enabled() else "skip"
+            except Exception as _ame:
+                print(f"[analytics] WARNING /api/me analytics mode: {_ame}")
+                _am = "skip"
+            out["analytics"] = ({} if _am == "skip" else
+                                dict(analytics.browser_config(), distinct_id=analytics.distinct_id(user["id"]),
+                                     internal=(_am == "internal")))
             # Daily picks: a new day brings the next picks from Noa's reserve.
             try:
                 _dc = database.get_db()
@@ -6431,9 +6565,15 @@ class Handler(BaseHTTPRequestHandler):
                                            "AND status IN ('queued','running') LIMIT 1", (user["id"],)).fetchone()
                     _done = _fc.execute("SELECT 1 FROM funnel_events WHERE user_id=? AND step='first_search'",
                                         (user["id"],)).fetchone()
+                    _jt = _fc.execute("SELECT job_titles FROM user_profiles WHERE user_id=?",
+                                      (user["id"],)).fetchone()
                 finally:
                     _fc.close()
                 out["first_search_running"] = bool(_running) and not _done
+                # A1: setup ended with no CV and no job title - Noa cannot search until
+                # one arrives; the app shows a card asking for it.
+                out["needs_cv_or_title"] = bool(user.get("onboarding_complete")) and not _can_search(
+                    user["id"], _jt["job_titles"] if _jt else "")
                 _st = _SEARCH_STAGE.get(user["id"]) if out["first_search_running"] else None
                 out["first_search_stage"] = _st["stage"] if _st else ("queued" if out["first_search_running"] else None)
             except Exception as _fe:
@@ -6676,7 +6816,8 @@ class Handler(BaseHTTPRequestHandler):
                     _shift = max(0, min(50, int(qs.get("shift", ["0"])[0])))
                 except ValueError:
                     _shift = 0
-                self.send_json(noaspicks.report(conn, MOBILE_URL, days, shift=_shift))
+                self.send_json(noaspicks.report(conn, MOBILE_URL, days, shift=_shift,
+                                                group=qs.get("group", [""])[0]))
             finally:
                 conn.close()
             return
@@ -6826,7 +6967,7 @@ class Handler(BaseHTTPRequestHandler):
                     _j["link_penalty"] = _links_mod.link_penalty(_j)
                     _j["apply_route"] = _ae_route.apply_route(_j.get("url"))
                     # B1.3: a form system the extension fills (one-click with it installed).
-                    _j["ext_system"] = _ae_route.ats_name(_j.get("url") or "") in _dev_route.LINK_SYSTEMS
+                    _j["ext_system"] = _dev_route.is_ext_system(_j.get("url") or "")
 
                 # ── Live feedback learning: recompute deterministic penalties so the
                 #    New/Approved tabs reflect the user's latest pass feedback on every
@@ -7478,7 +7619,34 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         with _log.request("POST", self.path, self.client_ip()):
+            _ev = self._route_event_start("POST")
             self._do_POST_guarded()
+            self._route_event_end(_ev)
+
+    def _route_event_start(self, method):
+        """(event, user id) for a route in ROUTE_EVENTS, resolved BEFORE the
+        handler runs (deleting an account ends its session). Never raises."""
+        self._jh_status, self._jh_body, self._jh_props = None, None, None
+        try:
+            if not analytics.enabled():
+                return None
+            ev = route_event(method, urlparse(self.path).path)
+            if not ev:
+                return None
+            u = self.get_user()
+            return (ev, u["id"]) if u else None
+        except Exception as exc:
+            print("[analytics] WARNING route event lookup failed: %s" % exc)
+            return None
+
+    def _route_event_end(self, ev):
+        if not ev:
+            return
+        try:
+            if _reply_ok(self._jh_status, self._jh_body):
+                _track(ev[1], ev[0], self._jh_props if isinstance(self._jh_props, dict) else None)
+        except Exception as exc:
+            print("[analytics] route event %s not sent: %s" % (ev[0], exc))
 
     def _do_POST_guarded(self):
         try:
@@ -7788,6 +7956,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             _login_ok(_ipk); _login_ok(_emk)
             token = auth.create_session(user["id"])
+            _track(user["id"], "user_logged_in", {"method": "email"})
             self.send_response(302)
             self.send_header("Set-Cookie", auth.make_session_cookie(token))
             dest = home_url()
@@ -8291,6 +8460,10 @@ class Handler(BaseHTTPRequestHandler):
                                     cv_filename=_orig_name, cv_uploaded_date=_uploaded_at)
                 database.log_activity(user_id, "cv_uploaded", f"Uploaded new CV: {_orig_name}")
                 print(f"[cv] ✅ Saved CV for user {user_id}: {cv_path} (orig={_orig_name})")
+                # Setup ended without a CV or title (A1): the CV is what Noa was
+                # waiting for, so the first search starts now, not at 11:00 tomorrow.
+                if user.get("onboarding_complete"):
+                    _start_first_search(user_id)
                 self.send_json({"success": True, "path": cv_path,
                                 "filename": _orig_name, "uploaded_date": _uploaded_at})
                 bump_onboarding(user_id, "cv_uploaded")
@@ -8486,6 +8659,10 @@ class Handler(BaseHTTPRequestHandler):
                     kwargs[field] = val
             if kwargs:
                 auth.update_profile(user_id, **kwargs)
+            # Setup ended without a CV or title (A1) and a title arrived now: start the
+            # first search. _start_first_search does nothing if a search ever ran.
+            if kwargs.get("job_titles") and user.get("onboarding_complete"):
+                _start_first_search(user_id)
             database.write_users_config(BASE_DIR)
             self.send_json({"success": True})
             bump_onboarding(user_id, "search_configured")
@@ -8879,6 +9056,7 @@ class Handler(BaseHTTPRequestHandler):
                         # already-ran check, health's last apply).
                         database.log_activity(user_id, "job_marked_applied",
                                               f"Marked applied: {job['title']} at {job['company']}")
+                        _track_apply(user_id, "manual", "applied", job["url"] or "")
                 else:
                     # rejected_by separates the user's own passes from the system
                     # auto-rejecting dead, expired and already-attempted jobs. The
@@ -8925,6 +9103,9 @@ class Handler(BaseHTTPRequestHandler):
                     _track(user_id, "job_approved")
                 elif action == "reject":
                     _track(user_id, "job_passed", {"reason": (reason or "")[:60]})
+                elif action in ("later", "restore", "failed", "retry"):
+                    _track(user_id, {"later": "job_deferred", "restore": "job_restored",
+                                     "failed": "job_marked_failed", "retry": "apply_retried"}[action])
 
                 # On approval: kick off a background application ONLY if the user has
                 # auto-apply enabled. Otherwise approving just shortlists the job (moves
@@ -9149,6 +9330,7 @@ class Handler(BaseHTTPRequestHandler):
             job_id = int(m.group(1))
             _tdata = self.read_json() or {}
             _act = _tdata.get("action", "generate")
+            self._jh_props = {"action": str(_act)[:20]}
             if _act in ("save", "use"):
                 # The user's review: edit the draft, and/or choose which CV
                 # goes with this job's application (free - no model call).
@@ -9330,6 +9512,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit(); conn.close()
                 database.log_activity(user["id"], "stage_update",
                     f"Stage updated to {stage} for job {job_id}")
+                _track(user["id"], "application_stage_set", {"stage": stage})
                 self.send_json({"ok": True}); return
             finally:
                 conn.close()
