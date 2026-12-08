@@ -3172,6 +3172,20 @@ def run_job_search(user_id: int, by_user: bool = False):
                     _search_mark(user_id, "external+dedup")
                     print(f"[search] Pre-filter: {len(all_raw)} jobs from {len(_GH_COMPANIES)+len(_LV_COMPANIES)} ATS boards + external sources")
 
+                    # -- Descriptions (descfill.py, 2026-12-08): LinkedIn and SmartRecruiters
+                    #    list a title only. Read each new job's own page before scoring, so
+                    #    the scorer, the card and the tailored CV see the real text. Runs
+                    #    before the job-type step: the LinkedIn page read here also carries
+                    #    the employment type, so that step does not fetch it again.
+                    try:
+                        import descfill as _descfill
+                        import boardsearch as _bs_df
+                        _df = _descfill.fill(all_raw, _linkedin_fetch, _bs_df._get, existing_urls)
+                        print(f"[search] Descriptions: {_df['filled']} of {_df['asked']} filled {_df['by']}")
+                    except Exception as _df_err:
+                        print(f"[search] ERROR description fill failed, jobs keep their titles: {_df_err}")
+                    _search_mark(user_id, "descriptions")
+
                     # -- Job type (jobtype.py): before scoring, so no AI time goes to jobs the
                     #    user ruled out, and nothing is remembered about them - a changed
                     #    choice finds them again. No choice = this does nothing.
@@ -3284,9 +3298,16 @@ def run_job_search(user_id: int, by_user: bool = False):
                         and aggregator jobs included - so the link report's by-source
                         split measured nothing (found 2026-11-08, Step 16)."""
                         _src = {b.get("url"): b.get("source") for b in batch_ if b.get("url")}
+                        # The stored description was whatever the scorer copied back
+                        # (asked for, sent cut at 2,000 chars). Keep the job's own,
+                        # whole text instead (2026-12-08, descfill.py).
+                        _full = {b.get("url"): (b.get("full_description") or "") for b in batch_ if b.get("url")}
                         for _j in scored_:
                             if _src.get(_j.get("url")):
                                 _j["source"] = _src[_j["url"]]
+                            _orig = _full.get(_j.get("url")) or ""
+                            if len(_orig) > len(_j.get("full_description") or ""):
+                                _j["full_description"] = _orig
                         return scored_
 
                     def _score_batch(batch_, profile_text_):
@@ -10695,6 +10716,21 @@ if __name__ == "__main__":
     # Background watcher
     t = threading.Thread(target=file_watcher, daemon=True)
     t.start()
+
+    # Open jobs stored with a title only (LinkedIn / Comeet / SmartRecruiters
+    # before 2026-12-08) get their description after each boot. Jobs that have
+    # one are never selected, so repeats only retry what failed.
+    # JH_DESC_BACKFILL=0 turns it off.
+    if os.environ.get("JH_DESC_BACKFILL", "1") != "0":
+        def _desc_backfill():
+            time.sleep(20)
+            try:
+                import descfill, boardsearch, links as _links_df
+                descfill.backfill(database.get_db, _linkedin_fetch, boardsearch._get,
+                                  _links_df.comeet_postings)
+            except Exception as _dbf:
+                print(f"[descfill] ERROR backfill failed: {_dbf}")
+        threading.Thread(target=_desc_backfill, name="desc-backfill", daemon=True).start()
 
     ai_status = "✅ Configured" if GEMINI_KEY else "⚠️  Not set — add to config.json"
 
