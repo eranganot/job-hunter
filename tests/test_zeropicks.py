@@ -92,3 +92,34 @@ def test_an_empty_first_search_alerts_the_owner_once(stack, users, monkeypatch):
     app._alert_zero_first_search(uid)
     app._alert_zero_first_search(uid)
     assert len(sent) == 1 and "first search kept 0 picks" in sent[0][1]
+
+
+def test_hebrew_profiles_get_one_english_request_and_a_dry_run_sends_nothing(stack, users):
+    db = stack["db"]
+    bob = _user_id(db, "bob@example.test")
+    conn = db.get_db()
+    conn.execute("UPDATE user_profiles SET job_titles=?, locations=? WHERE user_id=?",
+                 (json.dumps(["מנהל מכירות B2B", "Sales Manager"]), json.dumps(["ירושלים"]), bob))
+    conn.commit()
+    sent = []
+    dry = zeropicks.english_profile_run(conn, None, "https://x.test")
+    assert any(u["user_id"] == bob for u in dry["would_send"]) and not sent
+    out = zeropicks.english_profile_run(conn, lambda *a: sent.append(a), "https://x.test")
+    assert [u["user_id"] for u in out["sent"]] == [bob]
+    to, subject, body, _unsub = sent[0]
+    assert to == "bob@example.test" and "מנהל מכירות B2B" in body and "ירושלים" in body
+    assert "https://x.test/app?view=prefs" in body and "Sales Manager\n" not in body.split("Could you")[0]
+    again = zeropicks.english_profile_run(conn, lambda *a: sent.append(a), "https://x.test")
+    assert len(sent) == 1 and again["skipped"][0]["why"] == "already emailed"
+    conn.close()
+
+
+def test_the_admin_can_rerun_a_users_search(stack, users, monkeypatch):
+    app = stack["app"]
+    queued = []
+    monkeypatch.setattr(app.jobqueue, "enqueue", lambda uid, kind, **kw: queued.append((uid, kind)) or 1)
+    uid = _user_id(stack["db"], "alice@example.test")
+    status, _l, body = users["admin"].post_json(f"/api/admin/users/{uid}/search", {})
+    assert status == 200 and json.loads(body)["queued"] is True and queued == [(uid, "search")]
+    status, _l, _b = users["a"].post_json(f"/api/admin/users/{uid}/search", {})
+    assert status == 403

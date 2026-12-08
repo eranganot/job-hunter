@@ -78,10 +78,12 @@ export function SwipeFlow() {
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [direction, setDirection] = useState<"left" | "right" | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  /* ?view=prefs (8 Dec 2026): the "write your titles in English" email opens Preferences. */
+  const prefsLink = (() => { try { return new URLSearchParams(window.location.search).get("view") === "prefs"; } catch { return false; } })();
+  const [showSettings, setShowSettings] = useState(prefsLink);
   // Which Settings tab to open on: "Upgrade plan" opens Plan (billing is dark
   // until Step 11, so that tab is where an upgrade starts for now).
-  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(prefsLink ? ("prefs" as SettingsTab) : undefined);
   const openUpgrade = () => { track("upgrade_clicked"); setSettingsTab("plan"); setShowSettings(true); };
   // "?view=titles" (Noa's "let's widen the net" emails): open Settings on the job titles.
   // Read once, then taken out of the address so a refresh does not reopen it.
