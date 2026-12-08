@@ -393,11 +393,28 @@ def _save_marketing(user_id, granted: bool, source: str) -> bool:
         return False
 
 
+def _login_page(error_html: str, attr: dict) -> str:
+    """The sign-in page. Where the visitor came from (utm, Noa variant) rides on its
+    Google button and its "Create one" link, because Google sign-in from here creates
+    an account for a new address (2026-12-08: those sign-ups had arrived with no source)."""
+    page = LOGIN_HTML.replace("{error_block}", error_html)
+    attr = dict(analytics.clean_attribution(attr), entry="login")
+    q = html_lib.escape(analytics.encode_attribution(attr), quote=True)
+    page = page.replace('href="/auth/google/start"', 'href="/auth/google/start?%s"' % q, 1)
+    reg = dict(attr); reg.pop("entry", None)
+    if reg:
+        page = page.replace('<a href="/register">Create one</a>',
+                            '<a href="/register?%s">Create one</a>'
+                            % html_lib.escape(analytics.encode_attribution(reg), quote=True), 1)
+    return page
+
+
 def _register_page(error_html: str, attr: dict, marketing_ticked: bool = False) -> str:
     """The sign-up form, carrying where the visitor came from (utm_*, ref, the
     landing page's Noa variant) as hidden fields and on the Google link. After
     an error the offers box keeps the visitor's own answer (it starts unticked)."""
     page = REGISTER_HTML.replace("{error_block}", error_html)
+    attr = dict(analytics.clean_attribution(attr), entry="register")
     if marketing_ticked:
         page = page.replace('id="mkt" onchange', 'id="mkt" checked onchange', 1)
     if attr:
@@ -6084,7 +6101,7 @@ class Handler(BaseHTTPRequestHandler):
                     _note = notice_block("Your password is changed. Sign in with the new one.")
                 elif _n == "verified":
                     _note = notice_block("Your email is confirmed. Sign in to continue.")
-                self.send_html(LOGIN_HTML.replace("{error_block}", _note))
+                self.send_html(_login_page(_note, qs))
             return
 
         # ── Step 5: forgot / reset password, confirm email (2026-11-09) ──
