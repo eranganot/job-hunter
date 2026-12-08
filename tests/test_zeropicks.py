@@ -81,3 +81,14 @@ def test_the_admin_readout_lists_users_with_no_jobs_and_their_profile(stack, use
 def test_only_the_admin_can_read_it(stack, users):
     status, _loc, _body = users["a"].get("/api/admin/zero-picks")
     assert status == 403
+
+
+def test_an_empty_first_search_alerts_the_owner_once(stack, users, monkeypatch):
+    app = stack["app"]
+    sent = []
+    monkeypatch.setattr(app, "admin_alert_target", lambda: (1, "test"))
+    monkeypatch.setattr(app, "deliver_notification", lambda uid, msg, **kw: sent.append((uid, msg)))
+    uid = _user_id(stack["db"], "alice@example.test")
+    app._alert_zero_first_search(uid)
+    app._alert_zero_first_search(uid)
+    assert len(sent) == 1 and "first search kept 0 picks" in sent[0][1]

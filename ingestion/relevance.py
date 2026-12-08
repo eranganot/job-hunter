@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 
 from .models import normalize_title
+from .il_places import is_israeli_place, is_israeli_job_location
 
 try:
     from rapidfuzz import fuzz as _f
@@ -80,6 +81,11 @@ def _user_is_israel(user_locations: list[str]) -> bool:
             continue
         if "israel" in u or any(tok in u for tok in _IL_TOKENS):
             return True
+        # Any Israeli city, town or region in English (8 Dec 2026: Dimona,
+        # Ganei Tikva, Kibbutz Mishmar HaEmek... were not recognised, so those
+        # users' every Israeli job failed this check).
+        if is_israeli_place(u):
+            return True
     return False
 
 
@@ -107,7 +113,8 @@ def passes_location(location: str, user_locations: list[str],
             return False
         return True
     # Israel-aware geographic match (covers Tel Aviv / Herzliya / "..., Israel" / Hybrid-in-Israel)
-    if _user_is_israel(user_locations) and any(t in loc for t in _IL_TOKENS):
+    if _user_is_israel(user_locations) and (any(t in loc for t in _IL_TOKENS)
+                                            or is_israeli_job_location(loc)):
         return True
     # user-listed PLACE tokens — work-mode words excluded so "hybrid" never
     # counts as a location (a "Hybrid - London" job must NOT match an IL user).

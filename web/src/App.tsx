@@ -2418,12 +2418,18 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me }: { job: UiJob; on
   );
 }
 
-function TagInput({ value, onChange, noun = "role", example = "VP Product", tone = "app" }:
-    { value: string[]; onChange: (v: string[]) => void; noun?: string; example?: string; tone?: "app" | "landing" }) {
+const HEBREW = /[\u0590-\u05FF]/;
+
+function TagInput({ value, onChange, noun = "role", example = "VP Product", tone = "app", englishOnly = false }:
+    { value: string[]; onChange: (v: string[]) => void; noun?: string; example?: string; tone?: "app" | "landing"; englishOnly?: boolean }) {
   const [draft, setDraft] = useState("");
   /* "landing": the setup screens wear the landing page's colours (GTM row 24). */
   const L = tone === "landing";
-  const add = () => { const v = draft.trim().replace(/,$/, ""); if (v && !value.includes(v)) onChange([...value, v]); setDraft(""); };
+  /* englishOnly (8 Dec 2026): job postings are matched in English, so a Hebrew
+     title or town never matched anything - new users got 0 picks. */
+  const draftHebrew = englishOnly && HEBREW.test(draft);
+  const hebrewTags = englishOnly ? value.filter((t) => HEBREW.test(t)) : [];
+  const add = () => { const v = draft.trim().replace(/,$/, ""); if (englishOnly && HEBREW.test(v)) return; if (v && !value.includes(v)) onChange([...value, v]); setDraft(""); };
   return (
     <div>
       <div className="flex flex-wrap gap-2 mb-2">
@@ -2432,6 +2438,12 @@ function TagInput({ value, onChange, noun = "role", example = "VP Product", tone
       </div>
       <div className="flex gap-2"><input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); } }} placeholder={`e.g. ${example}`} className={`flex-1 px-4 py-2.5 rounded-xl text-sm ${L ? "border border-[#5f7f6c] bg-[#0c1f17] text-[#fbf6e6] placeholder:text-[#8ba593] focus:outline-none focus:border-[#ffd766]" : "border border-gray-700 bg-gray-800 text-white"}`} /><button aria-label={`Add ${noun}`} onClick={add} className={`px-3.5 rounded-xl flex items-center justify-center ${L ? "bg-[#ffd766] active:bg-[#ffe28f] text-[#1f1a05]" : "bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink"}`}><Plus className="w-5 h-5" /></button></div>
       <p className={`text-xs mt-1.5 ${L ? "text-[#8ba593]" : "text-gray-400"}`}>Press Enter to add each {noun}.</p>
+      {(draftHebrew || hebrewTags.length > 0) && (
+        <p role="alert" className="text-xs mt-1.5 text-amber-300">
+          Please write each {noun} in English (e.g. {example}). Job postings are in English, so I can't match a {noun} written in Hebrew.
+          {hebrewTags.length > 0 && <> Replace: {hebrewTags.join(", ")}.</>}
+        </p>
+      )}
     </div>
   );
 }
@@ -3740,9 +3752,9 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
                   {filled.length > 0 && <p className="mt-2">I also added your {(() => { const n = filled.map((f) => ({ linkedin_url: "LinkedIn", phone: "phone", email_address: "email", name: "name" } as any)[f] || f); return n.length > 1 ? n.slice(0, -1).join(", ") + " and " + n[n.length - 1] : n[0]; })()} to your profile.</p>}</>
               : <p>Tell me what to look for. Add a job title or two, and where you want to work.</p>)}
             <div className="space-y-5">
-              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Briefcase className="w-4 h-4 text-[#ffd766]" />Job titles</h3><TagInput tone="landing" value={titles} onChange={setTitles} noun="title" example="Product Manager" /></div>
+              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Briefcase className="w-4 h-4 text-[#ffd766]" />Job titles</h3><TagInput tone="landing" englishOnly value={titles} onChange={setTitles} noun="title" example="Product Manager" /></div>
               <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Sparkles className="w-4 h-4 text-[#ffd766]" />Skills &amp; keywords</h3><TagInput tone="landing" value={keywords} onChange={setKeywords} noun="skill" example="SQL" /></div>
-              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><MapPin className="w-4 h-4 text-[#ffd766]" />Locations</h3><TagInput tone="landing" value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><MapPin className="w-4 h-4 text-[#ffd766]" />Locations</h3><TagInput tone="landing" englishOnly value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
               <div><h3 id="job-type-setup-h" className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Clock className="w-4 h-4 text-[#ffd766]" />Job type</h3><JobTypePicker tone="landing" labelledBy="job-type-setup-h" value={jobTypes} onChange={setJobTypes} /></div>
             </div>
             <p className="text-xs text-[#8ba593] mt-5">I search every day and bring you up to 7 picks a day. You can change when in Settings.</p>
@@ -4448,9 +4460,9 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
           {!isAdmin && <YourData me={me} />}
           </>)}
           {tab === "prefs" && (<>
-          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Briefcase className="w-5 h-5 text-indigo-400" />Job Titles</h3><TagInput value={titles} onChange={setTitles} noun="title" example="VP Product" /></div>
+          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Briefcase className="w-5 h-5 text-indigo-400" />Job Titles</h3><TagInput englishOnly value={titles} onChange={setTitles} noun="title" example="VP Product" /></div>
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Sparkles className="w-5 h-5 text-indigo-400" />Key Skills & Keywords</h3><TagInput value={keywords} onChange={setKeywords} noun="skill" example="experimentation" /></div>
-          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><MapPin className="w-5 h-5 text-indigo-400" />Preferred Locations</h3><TagInput value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><MapPin className="w-5 h-5 text-indigo-400" />Preferred Locations</h3><TagInput englishOnly value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
           <div><h3 id="job-type-h" className="font-semibold text-white mb-3 flex items-center gap-2"><Clock className="w-5 h-5 text-indigo-400" />Job Type</h3><JobTypePicker labelledBy="job-type-h" value={jobTypes} onChange={setJobTypes} /></div>
           </>)}
           {tab === "cv" && (<>

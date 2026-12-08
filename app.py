@@ -1228,6 +1228,34 @@ def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0
                                 email=bool(body) and not first_search and not by_user)
 
 
+def _alert_zero_first_search(user_id) -> None:
+    """A new user's first search kept nothing: tell the owner, once per user
+    (8 Dec 2026 - 11 users got 0 first picks and nothing said so)."""
+    try:
+        admin_id, how = admin_alert_target()
+        if admin_id is None:
+            print(f"[zero-picks] ERROR no admin to alert: {how}")
+            return
+        c = database.get_db()
+        try:
+            key = "zero_first_search:%s" % int(user_id)
+            if c.execute("SELECT 1 FROM app_flags WHERE key=?", (key,)).fetchone():
+                return
+            c.execute("INSERT OR REPLACE INTO app_flags (key, value) VALUES (?, ?)",
+                      (key, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")))
+            c.commit()
+        finally:
+            c.close()
+        g = zeropicks.last(user_id) or {}
+        msg = ("New user %s: first search kept 0 picks (relevance gate dropped %s: title %s, location %s, both %s). "
+               "Admin → /api/admin/zero-picks" % (user_id, g.get("dropped", 0), g.get("title", 0),
+                                                 g.get("location", 0), g.get("both", 0)))
+        print("[zero-picks] " + msg)
+        deliver_notification(admin_id, "\u26a0\ufe0f " + msg, url_suffix=home_url(), from_noa=False)
+    except Exception as e:
+        print(f"[zero-picks] ERROR alert not sent: {e}")
+
+
 def _is_admin_id(user_id) -> bool:
     try:
         c = database.get_db()
@@ -4014,6 +4042,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                                         "skipped_rejected_pattern": int(skipped_rej or 0)})
                                 if _first_search:
                                     _first_matches_email(user_id, inserted)
+                                    if not inserted and not held_n and not locked_n:
+                                        _alert_zero_first_search(user_id)
                                 database.log_activity(user_id, "jobs_searched", f"Found {inserted} new job(s) across {len(titles)} title search(es) ({skipped_rej} rejected-pattern matches skipped)"
                                                       + (f"; {locked_n} more need a higher plan" if locked_n else "")
                                                       + (f"; {held_n} kept for the coming days" if held_n else "")
