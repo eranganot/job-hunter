@@ -19,6 +19,7 @@ if __name__ == "__main__":
     _sys.modules.setdefault("app", _sys.modules["__main__"])
 
 import analytics
+import zeropicks
 import hmac
 import html as html_lib
 import json
@@ -3778,6 +3779,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                     conn = database.get_db()
                     try:
                         inserted = 0; new_jobs_info = []; skipped_rej = 0
+                        _gate_tally = zeropicks.Tally()
                         _rel_fail = 0; _rel_err = ""
                         # Phase 5b: this search's jobs are the ones above this id.
                         _batch_after = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
@@ -3795,12 +3797,18 @@ def run_job_search(user_id: int, by_user: bool = False):
                             # ── Relevance gate: only insert/notify jobs aligned with the user's
                             #    titles + locations, so off-target roles never reach the queue. ──
                             try:
-                                from ingestion.relevance import passes as _rel_passes, gate_enabled as _rel_gate
-                                if _rel_gate() and not _rel_passes(
-                                        j.get("job_title") or j.get("title") or "",
-                                        j.get("location") or "", titles, locations, keywords):
-                                    skipped_rej += 1
-                                    continue
+                                from ingestion.relevance import gate_enabled as _rel_gate
+                                if _rel_gate():
+                                    # Same decision as relevance.passes(), but it names the half
+                                    # that failed (zeropicks.py, 8 Dec 2026): 11 new users got 0
+                                    # picks because this gate dropped every scored job.
+                                    _gt = j.get("job_title") or j.get("title") or ""
+                                    _gl = j.get("location") or ""
+                                    _gv = zeropicks.gate_verdict(_gt, _gl, titles, locations, keywords)
+                                    if _gv:
+                                        _gate_tally.add(_gv, _gt, _gl)
+                                        skipped_rej += 1
+                                        continue
                             except Exception as _rel_e:
                                 # Fails OPEN (the job goes in unfiltered) - a broken
                                 # gate must not empty the queue - but no longer silently.
@@ -3872,6 +3880,10 @@ def run_job_search(user_id: int, by_user: bool = False):
                         # to that many of its own, on top of today's (2026-11-16). What
                         # this run shows the user is what was released now. A failure
                         # here releases everything.
+                        # One line per search: what the relevance gate dropped and why.
+                        if _gate_tally.dropped:
+                            print(_gate_tally.log_line(user_id, inserted))
+                        zeropicks.remember(user_id, _gate_tally, inserted)
                         held_n = 0
                         _picks_already_out = False
                         try:
@@ -6862,6 +6874,24 @@ class Handler(BaseHTTPRequestHandler):
             conn = database.get_db()
             try:
                 self.send_json(probes.supply(conn, days))
+            finally:
+                conn.close()
+            return
+
+        if path == "/api/admin/zero-picks":
+            # Read-only (8 Dec 2026): recent users with no jobs at all, what they asked
+            # for, and what the relevance gate dropped in their last search.
+            user = self.require_auth()
+            if not user or user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            try:
+                days = max(1, min(60, int(qs.get("days", ["14"])[0])))
+            except ValueError:
+                days = 14
+            conn = database.get_db()
+            try:
+                self.send_json(zeropicks.report(conn, days))
             finally:
                 conn.close()
             return
