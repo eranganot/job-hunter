@@ -46,7 +46,8 @@ def test_a_signup_from_a_campaign_link_carries_its_source(stack, sent):
     page = body.decode()
     assert 'name="utm_source" value="facebook"' in page and 'name="noa" value="e"' in page
     assert 'name="email" value="leak' not in page                       # only campaign tags pass
-    assert 'href="/auth/google/start?utm_source=facebook&amp;utm_campaign=launch&amp;noa=e"' in page
+    assert 'href="/auth/google/start?utm_source=facebook&amp;utm_campaign=launch&amp;noa=e&amp;entry=register"' in page
+    assert 'name="entry" value="register"' in page
     st, _l, _b = c.post_form("/register", {"name": "Dana", "email": "dana-a@example.test",
                                            "password": "pw-long-enough-1", "password2": "pw-long-enough-1",
                                            "utm_source": "facebook", "utm_campaign": "launch", "noa": "e"})
@@ -55,6 +56,36 @@ def test_a_signup_from_a_campaign_link_carries_its_source(stack, sent):
     assert props == {"utm_source": "facebook", "utm_campaign": "launch", "noa": "e", "method": "email"}
     assert kw["set_once"] == {"utm_source": "facebook", "utm_campaign": "launch", "noa": "e"}
     assert "dana" not in json.dumps(sent).lower()                       # no name or email leaves
+
+
+def test_sign_in_carries_the_source_to_google_and_to_create_one(stack, sent):
+    """2026-12-08: 30 of the first 103 sign-ups had no source and no Noa variant. The
+    landing's "Sign in" went to a bare /login, whose Google button creates an account for
+    a new address - with nothing attached."""
+    c = Client(stack["port"])
+    st, _l, body = c.get("/login?utm_source=meta&utm_content=ad3&noa=d&email=leak@x.test")
+    page = body.decode()
+    assert st == 200
+    assert 'href="/auth/google/start?utm_source=meta&amp;utm_content=ad3&amp;noa=d&amp;entry=login"' in page
+    assert '<a href="/register?utm_source=meta&amp;utm_content=ad3&amp;noa=d">Create one</a>' in page
+    assert "leak" not in page                                           # only campaign tags pass
+
+
+def test_a_bare_sign_in_page_still_marks_where_a_google_sign_up_started(stack, sent):
+    page = Client(stack["port"]).get("/login")[2].decode()
+    assert 'href="/auth/google/start?entry=login"' in page
+    assert '<a href="/register">Create one</a>' in page
+
+
+def test_the_landing_rewrites_sign_in_links_as_well():
+    import analytics
+    js = analytics.browser_snippet("landing", {"noa_variant": "e"})
+    assert 'a[href="/register"],a[href="/login"]' in js
+
+
+def test_entry_is_a_kept_attribution_key():
+    import analytics
+    assert analytics.clean_attribution({"entry": "login", "noa": "a"}) == {"noa": "a", "entry": "login"}
 
 
 def test_the_funnel_steps_are_sent_once_each(stack, sent):

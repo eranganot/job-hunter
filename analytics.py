@@ -35,7 +35,9 @@ from datetime import datetime, timezone
 KEY = os.environ.get("JH_POSTHOG_KEY", "").strip()
 HOST = (os.environ.get("JH_POSTHOG_HOST", "") or "https://eu.i.posthog.com").strip().rstrip("/")
 
-ATTR_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "ref", "noa")
+# entry (2026-12-08): which page the sign-up started on - "register" or "login" - so a
+# sign-up with no source can be told apart from one that lost it on the way.
+ATTR_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "ref", "noa", "entry")
 _SAFE = re.compile(r"[^A-Za-z0-9_.\-]")
 
 # Funnel step (app._funnel) -> PostHog event. "signup" is sent by the signup
@@ -321,7 +323,9 @@ def browser_snippet(page: str, extra: dict | None = None) -> str:
   ["utm_source","utm_medium","utm_campaign","utm_content","utm_term","ref"].forEach(function(k){var v=q.get(k);if(v)keep.set(k,v)});
   var noa=document.body.getAttribute("data-noa");if(noa)keep.set("noa",noa);
   var s=keep.toString();
-  if(s){document.querySelectorAll('a[href="/register"]').forEach(function(a){a.setAttribute("href","/register?"+s)})}
+  // Sign in carries it too (2026-12-08): "Continue with Google" on /login creates an
+  // account for a new address, and 30 of the first 103 sign-ups arrived with no source.
+  if(s){document.querySelectorAll('a[href="/register"],a[href="/login"]').forEach(function(a){a.setAttribute("href",a.getAttribute("href")+"?"+s)})}
 })();"""
     if not KEY:
         return "<script>%s</script>" % link_js
