@@ -71,7 +71,8 @@ def postings(ats: str, ref: str, get=None) -> list:
     out, answered = [], True
     try:
         if ats == "comeet":
-            out = [{"title": p["title"], "url": p["url"], "location": p.get("location") or "", "description": "",
+            out = [{"title": p["title"], "url": p["url"], "location": p.get("location") or "",
+                    "description": p.get("description") or "",
                     "employment_type": p.get("employment_type") or ""}
                    for p in links.comeet_postings(ref)]
             answered = bool(out)          # comeet_postings returns [] on failure too: never cache that

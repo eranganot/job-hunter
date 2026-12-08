@@ -716,8 +716,13 @@ def comeet_postings(ref: str, fetch=None) -> list:
                 loc = loc.get("name", "") if isinstance(loc, dict) else str(loc or "")
                 url = p.get("url_active_page") or p.get("url_comeet_hosted_page") or ""
                 if p.get("name") and url:
+                    # The board data carries each position's text in
+                    # custom_fields.details; it was dropped here until 2026-12-08,
+                    # so Comeet jobs reached users with the title only.
+                    import descfill
                     out.append({"title": p["name"], "url": url, "location": loc, "ats": "comeet",
-                                "employment_type": p.get("employment_type") or ""})
+                                "employment_type": p.get("employment_type") or "",
+                                "description": descfill.comeet_description(p)})
     except Exception as exc:
         print("[links] comeet %s: %s" % (ref, exc))
         import apply_engine as _ae
