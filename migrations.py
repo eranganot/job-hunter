@@ -1458,6 +1458,17 @@ def m0057_trial_verdict_backfill(conn):
     conn.commit()
 
 
+def m0058_beta_searches_daily(conn):
+    """Every Beta account searches daily (the owner, 8 Dec 2026: "YES!!! ASAP").
+    Sign-up stored 'weekly' (Tuesday) for everyone but the admin, so on 7 Dec only 9
+    of 79 users had any search. A weekly choice made on purpose cannot be told from
+    the default, so those move too; Settings can set it back. Other plans are left
+    alone. Idempotent."""
+    conn.execute("UPDATE user_profiles SET schedule_frequency='daily' "
+                 "WHERE COALESCE(schedule_frequency, 'weekly') = 'weekly' "
+                 "AND user_id IN (SELECT id FROM users WHERE plan='beta')")
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1516,6 +1527,7 @@ MIGRATIONS = [
     (55, "trial_marks",                 m0055_trial_marks),
     (56, "job_types",                   m0056_job_types),
     (57, "trial_verdict_backfill",      m0057_trial_verdict_backfill),
+    (58, "beta_searches_daily",         m0058_beta_searches_daily),
 ]
 
 

@@ -170,12 +170,19 @@ def _start_promotion(conn, user_id, role):
         print("[plans] ERROR could not put new user %s on the Beta plan: %s" % (user_id, e))
 
 
+# Every new account searches daily (8 Dec 2026). It was "weekly" for everyone but
+# the admin, from before plans existed; Beta includes a daily search and the landing
+# page promises one, but setup keeps the stored value, so new users were searched on
+# Tuesdays only. The plan still decides: the scheduler runs a Free account weekly
+# whatever is stored here (app._plan_search_schedule).
+DEFAULT_SEARCH_FREQUENCY = "daily"
+
+
 def create_user(name: str, email: str, password: str):
     """Returns (user_id, error_message). error_message is None on success."""
     normalized_email = email.strip().lower()
-    # The admin email (from config) gets the 'admin' role and daily schedule by default
+    # The admin email (from config) gets the 'admin' role
     role               = "admin" if (_admin_email and normalized_email == _admin_email) else "user"
-    default_frequency  = "daily" if role == "admin" else "weekly"
 
     conn = _get_db()
     try:
@@ -193,7 +200,7 @@ def create_user(name: str, email: str, password: str):
         user_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute(
             "INSERT INTO user_profiles (user_id, schedule_frequency) VALUES (?,?)",
-            (user_id, default_frequency)
+            (user_id, DEFAULT_SEARCH_FREQUENCY)
         )
         _start_promotion(conn, user_id, role)
         conn.commit()
@@ -603,7 +610,6 @@ def find_or_create_google_user(google_sub: str, email: str, name: str = "", avat
             _to_waitlist(conn, normalized_email, name, "google", _blocked)
             return None, False, SIGNUP_WAITLIST_MESSAGE
         role              = "admin" if (_admin_email and normalized_email == _admin_email) else "user"
-        default_frequency = "daily" if role == "admin" else "weekly"
         # Google users have no password; store a random unusable hash so the
         # NOT NULL columns are satisfied and password login can never succeed.
         pw_hash, salt = hash_password(secrets.token_urlsafe(32))
@@ -617,7 +623,7 @@ def find_or_create_google_user(google_sub: str, email: str, name: str = "", avat
         user_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute(
             "INSERT INTO user_profiles (user_id, schedule_frequency) VALUES (?,?)",
-            (user_id, default_frequency)
+            (user_id, DEFAULT_SEARCH_FREQUENCY)
         )
         _start_promotion(conn, user_id, role)
         conn.commit()
