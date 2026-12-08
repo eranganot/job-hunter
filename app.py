@@ -1242,7 +1242,7 @@ def _alert_zero_first_search(user_id) -> None:
             if c.execute("SELECT 1 FROM app_flags WHERE key=?", (key,)).fetchone():
                 return
             c.execute("INSERT OR REPLACE INTO app_flags (key, value) VALUES (?, ?)",
-                      (key, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")))
+                      (key, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")))
             c.commit()
         finally:
             c.close()
@@ -1254,6 +1254,18 @@ def _alert_zero_first_search(user_id) -> None:
         deliver_notification(admin_id, "\u26a0\ufe0f " + msg, url_suffix=home_url(), from_noa=False)
     except Exception as e:
         print(f"[zero-picks] ERROR alert not sent: {e}")
+
+
+def _rerun_search(user_id, why: str) -> bool:
+    """Queue a daily-style search for one user now (8 Dec 2026, zero-picks fix).
+    Its picks go out like the day's: push + Noa's letter. Never raises."""
+    try:
+        ok = bool(jobqueue.enqueue(int(user_id), "search", cap=False, priority=jobqueue.PRIORITY_USER))
+        print("[zero-picks] search for user %s queued=%s (%s)" % (user_id, ok, why))
+        return ok
+    except Exception as e:
+        print(f"[zero-picks] ERROR search for user {user_id} not queued: {e}")
+        return False
 
 
 def _is_admin_id(user_id) -> bool:
@@ -8758,6 +8770,12 @@ class Handler(BaseHTTPRequestHandler):
             # first search. _start_first_search does nothing if a search ever ran.
             if kwargs.get("job_titles") and user.get("onboarding_complete"):
                 _start_first_search(user_id)
+                # A user who never got a single pick and changed their titles or
+                # places (8 Dec 2026: Hebrew entries matched nothing) gets a new
+                # search now instead of waiting for tomorrow's.
+                if (isinstance(data.get("job_titles"), list) and any(str(t).strip() for t in data["job_titles"])
+                        and zeropicks.never_had_jobs(user_id)):
+                    _rerun_search(user_id, "profile changed, no picks yet")
             database.write_users_config(BASE_DIR)
             self.send_json({"success": True})
             bump_onboarding(user_id, "search_configured")
@@ -9744,6 +9762,34 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             self.send_json({"success": True, **out})
+            return
+
+        m = re.match(r"^/api/admin/users/(\d+)/search$", path)
+        if m:
+            # Re-run one user's search now (8 Dec 2026: the 0-picks users, after the fix).
+            if user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            self.send_json({"success": True, "queued": _rerun_search(int(m.group(1)), "by the admin")})
+            return
+
+        if path == "/api/admin/english-profile-emails":
+            # One-off (8 Dec 2026): users whose titles or places are in Hebrew are asked,
+            # once, to write them in English. {"send": false} = dry run (who would get it).
+            if user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            import testaccount
+            data = self.read_json() or {}
+            send = bool(data.get("send"))
+            conn = database.get_db()
+            try:
+                out = zeropicks.english_profile_run(
+                    conn, (lambda to, subj, body, unsub: _lifecycle_send(to, subj, body, "noa", unsub))
+                    if send else None, MOBILE_URL, is_test=testaccount.is_test_address)
+            finally:
+                conn.close()
+            self.send_json(out)
             return
 
         m = re.match(r"^/api/admin/users/(\d+)/resume-search$", path)
