@@ -47,9 +47,9 @@ def analyze_cv(pdf_path: str, api_key: str = "", user_id: int | None = None) -> 
         "Analyze this CV/resume carefully and return ONLY a raw JSON object "
         "(no markdown, no code fences, no explanation) with exactly these fields:\n\n"
         "{\n"
-        '  "job_titles": ["6-8 specific job titles relevant to this person\'s background"],\n'
+        '  "job_titles": ["6-8 specific job titles relevant to this person\'s background, in English"],\n'
         '  "keywords": ["8-12 key skills, technologies, methodologies, or domain keywords"],\n'
-        '  "locations": ["preferred work locations — default to Tel Aviv if unclear"],\n'
+        '  "locations": ["preferred work locations, city or region names in English — default to Tel Aviv if unclear"],\n'
         '  "experience_years": <integer, total years of professional experience>,\n'
         '  "seniority": "<junior|mid|senior|director|executive>",\n'
         '  "summary": "2-3 sentences describing this person\'s professional profile",\n'
@@ -67,6 +67,9 @@ def analyze_cv(pdf_path: str, api_key: str = "", user_id: int | None = None) -> 
         "and searchability for the Israeli/global tech market. "
         "For linkedin_url, phone, full_name, email and current_employer: extract exactly as written in the CV, never invent them. "
         "Be specific with job titles — use real market titles. "
+        "Write job_titles and locations in ENGLISH even when the CV is in Hebrew or another language "
+        "(e.g. 'B2B Sales Manager', not 'מנהל מכירות B2B'; 'Jerusalem', not 'ירושלים'): "
+        "job postings are matched against them in English. "
         "Return ONLY the JSON object."
     )
 
