@@ -5799,6 +5799,11 @@ class Handler(BaseHTTPRequestHandler):
                     _target = noaspicks.follow(_pc, path[3:])
                 finally:
                     _pc.close()
+                # Who opens the picks links (the owner, 8 Dec 2026): one line per visit, so a day
+                # of logs shows how many clicks are people and how many are link scanners.
+                _ua = (self.headers.get("User-Agent") or "")[:160]
+                _log.get("picks").info("[picks] click %s kind=%s ua=%s", path[3:][:16],
+                                       noaspicks.visitor_kind(_ua), _ua.replace("\n", " "))
             except Exception as _pe:
                 _log.get("picks").warning("[picks] /r/ lookup failed: %s", _pe)
             self.send_response(302)

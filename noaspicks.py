@@ -409,6 +409,23 @@ def save_links(conn, links: list) -> None:
     conn.commit()
 
 
+# Link scanners and preview fetchers that open a link without a person behind it
+# (the owner, 8 Dec 2026: per-group clicks looked too even to be people). Only used
+# to label the log line - counting is unchanged until the evidence is in.
+_BOT_UA = re.compile(r"facebookexternalhit|facebookcatalog|meta-externalagent|meta-externalfetcher|"
+                     r"linkedinbot|twitterbot|slackbot|telegrambot|whatsapp|discordbot|skypeuripreview|"
+                     r"googlebot|bingbot|bot\b|crawler|spider|preview|headless|python-requests|curl/|wget",
+                     re.I)
+
+
+def visitor_kind(user_agent: str) -> str:
+    """'bot' for a known scanner or preview fetcher, 'empty' for no user agent, else 'browser'."""
+    ua = (user_agent or "").strip()
+    if not ua:
+        return "empty"
+    return "bot" if _BOT_UA.search(ua) else "browser"
+
+
 def follow(conn, rid: str):
     """The employer URL for /r/<id>, counting the click; None for an unknown id."""
     rid = (rid or "").strip().lower()
