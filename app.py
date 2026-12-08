@@ -2234,6 +2234,28 @@ def _run_fit_survey(now=None) -> dict | None:
         return None
 
 
+def _run_later_reminders(now=None) -> dict | None:
+    """Weekly "you saved N jobs for later" from Noa (laterlist.py, 8 Dec 2026).
+    Scheduler-lock holder only; off with the lifecycle emails. Never raises."""
+    import laterlist
+    import lifecycle
+    import testaccount
+    if not lifecycle.enabled():
+        return None
+    try:
+        if not schedlock.acquire(database.get_db, database.backend()):
+            return None
+        out = laterlist.run(database.get_db, _lifecycle_send, MOBILE_URL, now=now,
+                            is_test=testaccount.is_test_address,
+                            can_email=_sender(who="noa")[0] != RESEND_FROM, track=_track)
+        if out["sent"] or out["failed"]:
+            print("[later] sent %(sent)d, skipped %(skipped)d, failed %(failed)d" % out)
+        return out
+    except Exception as exc:
+        print("[later] ERROR sweep failed: %s" % exc)
+        return None
+
+
 def _run_lifecycle_emails(now=None) -> dict | None:
     """Welcome / day 1 / day 3 / day 7 (lifecycle.py). Scheduler-lock holder
     only, so a second instance never sends twice. Never raises."""
@@ -2296,6 +2318,8 @@ def file_watcher():
             _run_followups()
         if _tick % 30 == 17:  # every ~30 minutes: the product-fit question on day 14 / 30 (fitsurvey.py)
             _run_fit_survey()
+        if _tick % 30 == 22:  # every ~30 minutes: weekly reminder of jobs saved for later (laterlist.py)
+            _run_later_reminders()
         if _tick % 60 == 3:  # ~hourly: the daily-search probe accounts (probes.py)
             _run_probes()
         if _tick % 10 == 7:  # ~every 10 minutes: owner alerts (AI use, 50 users, email volume, sign-up brake)
