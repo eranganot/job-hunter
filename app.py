@@ -24,6 +24,7 @@ import hmac
 import html as html_lib
 import json
 import os
+import math
 import re
 import shutil
 import socket
@@ -1177,6 +1178,53 @@ def _notify_status(user_id) -> dict:
     return st
 
 
+def _notify_empty_day(user_id):
+    """"I searched today and found nothing new" (the owner, 8 Dec 2026: an empty day
+    looked exactly like a search that never ran). Push and chat channels, no email;
+    at most once a day, and not on a day that already brought picks."""
+    import dailymsg
+    today = israel_now().strftime("%Y-%m-%d")
+    c = database.get_db()
+    try:
+        if entitlements.released_today(c, user_id) or _scheduler_already_ran(
+                user_id, "empty_day_notice", today, conn=c):
+            return None
+        row = c.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+        later = c.execute("SELECT COUNT(*) FROM jobs WHERE user_id=? AND status='deferred'",
+                          (user_id,)).fetchone()[0]
+    finally:
+        c.close()
+    name = ((row["name"] if row else "") or "").strip()
+    m = dailymsg.no_picks(name.split()[0] if name else "", MOBILE_URL.rstrip("/") + "/app", later=later)
+    database.log_activity(user_id, "empty_day_notice", "Told the user today's search found nothing new")
+    return deliver_notification(user_id, m["push"], url_suffix=home_url(), subject=m["subject"],
+                                body=m["body"], email=False)
+
+
+def _finish_empty_search(user_id, by_user) -> None:
+    """A search that came back with no jobs at all. Until 8 Dec 2026 it just returned,
+    so picks waiting in the reserve came out only when the app was next opened, and
+    unannounced. They are released and announced here; none = the empty-day message."""
+    c = database.get_db()
+    try:
+        first = c.execute("SELECT 1 FROM activity_log WHERE user_id=? AND event_type='jobs_searched' LIMIT 1",
+                          (user_id,)).fetchone() is None
+        user = dict(c.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+        released = entitlements.release(c, user, by_user=by_user) if entitlements.daily_cap(user) is not None else []
+        info = [{"title": r["title"], "company": r["company"], "url": r["url"], "url_ok": r["url_verified"]}
+                for r in (c.execute("SELECT title, company, url, url_verified FROM jobs WHERE id IN (%s)"
+                                    % ",".join("?" * len(released)), [i for i, _u in released]).fetchall()
+                          if released else [])]
+    finally:
+        c.close()
+    database.log_activity(user_id, "jobs_searched", "Search returned no new results"
+                          + (f"; {len(released)} pick(s) released from the reserve" if released else ""))
+    try:
+        _notify_search_result(user_id, len(released), info, by_user=by_user, first_search=first)
+    except Exception as exc:
+        print(f"[run-search] ERROR the search notification failed: {exc}")
+
+
 def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0, by_user=False,
                           first_search=False, admin_lines=()):
     """What the user hears when a search ends (rewritten 2026-11-15, dailymsg.py).
@@ -1185,8 +1233,9 @@ def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0
     WhatsApp) with up to three picks and why each fits. The first search sends no
     email here: "Noa found your first matches" has gone. A search the USER started
     brings its own picks (up to 7, on top of today's - 2026-11-16): "I found N
-    more", push and chat channels, no email - they are in the app. Nothing new,
-    or a run that only fed the reserve: nothing. Link re-check counts
+    more", push and chat channels, no email - they are in the app. A scheduled search
+    with nothing new says so (_notify_empty_day, 2026-12-08); a run that only fed the
+    reserve, or an empty search the user started: nothing. Link re-check counts
     (`admin_lines`) are added only to an admin's own letter. Returns the
     deliver_notification result, or None when nothing was sent."""
     import dailymsg
@@ -1220,6 +1269,8 @@ def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0
             body += f"\n\n+{locked_n} more found - upgrade your plan to see them."
     elif locked_n:
         push = f"{locked_n} new match(es) found - upgrade your plan to see them"
+    elif not held_n and not by_user and not first_search:
+        return _notify_empty_day(user_id)
     if not push:
         return None
     if body and admin_lines and _is_admin_id(user_id):
@@ -1892,6 +1943,31 @@ def _scheduled_search_pending(user_id, now_utc=None, conn=None) -> bool:
     return not _scheduler_already_ran(user_id, 'jobs_searched', now.strftime('%Y-%m-%d'), conn=conn)
 
 
+# Picks are READY by the user's hour (8 Dec 2026). Searches used to start at the hour:
+# with 91 users at 11:00 the last one ended at 12:22 and the owner's started at 12:04.
+# The batch now starts early enough to finish by the hour, sized by how many users
+# share it: measured 8 Dec, 91 searches took 82 minutes on 3 workers, 0.9 each.
+SEARCH_MINUTES_PER_USER = 0.95
+SEARCH_LEAD_MAX = 150        # never more than 2.5 hours early
+
+
+def _search_lead_minutes(n_users: int) -> int:
+    """How many minutes before the hour a batch of n searches starts."""
+    if n_users <= 0:
+        return 0
+    return min(SEARCH_LEAD_MAX, int(math.ceil(n_users * SEARCH_MINUTES_PER_USER)) + 4)
+
+
+def _search_window_open(now, search_hour, lead: int) -> bool:
+    """From `lead` minutes before the hour until the hour ends. Never before midnight:
+    "already searched today" is counted per Israel day."""
+    if search_hour is None:
+        return False
+    minute = now.hour * 60 + now.minute
+    at = int(search_hour) * 60
+    return max(0, at - int(lead)) <= minute < at + 60
+
+
 def scheduler_enabled() -> bool:
     """JH-7 (2026-11-05): JH_SCHEDULER_ENABLED=0 turns the clock off on this box.
     Staging runs on a seeded copy of production's users, so its scheduler ran
@@ -1924,6 +2000,14 @@ def _check_scheduled_jobs() -> None:
                 "WHERE u.is_active = 1"
             ).fetchall()
             conn.close()
+            # How many searches share each hour today: that sets how early they start.
+            _batch = {}
+            for row in rows:
+                _f, _d = _plan_search_schedule(
+                    row[3] or 'daily', row[4],
+                    {"role": row[8], "plan": row[9], "plan_until": row[10], "plan_after": row[11]})
+                if row[1] is not None and _search_runs_today(_f, _d, row[6], row[12], now.weekday()):
+                    _batch[row[1]] = _batch.get(row[1], 0) + 1
             for row in rows:
                 uid, sh, ah = row[0], row[1], row[2]
                 freq = row[3] or 'daily'
@@ -1937,8 +2021,9 @@ def _check_scheduled_jobs() -> None:
                 # Skip weekends if weekdays_only
                 if wo and cur_dow >= 5:
                     continue
-                # Search: check hour + frequency/day
-                if current_hour == sh and not _scheduler_already_ran(uid, 'jobs_searched', today):
+                # Search: check the window before the hour + frequency/day
+                if (_search_window_open(now, sh, _search_lead_minutes(_batch.get(sh, 0)))
+                        and not _scheduler_already_ran(uid, 'jobs_searched', today)):
                     # Paused for inactivity (inactive.py): no scheduled search, no Gemini
                     # spend, until the user comes back.
                     run_search = _search_runs_today(freq, s_dow, wo, row[12], cur_dow)
@@ -1947,7 +2032,7 @@ def _check_scheduled_jobs() -> None:
                         # no run (and no 1,800-job scoring of nothing). The app asks
                         # for one; adding it starts the first search (_start_first_search).
                         run_search = False
-                        if now.minute == 0:
+                        if now.minute == 0 and current_hour == sh:
                             print(f'[scheduler] user {uid} has no CV and no job titles; search skipped')
                     if run_search:
                         # Enqueued, not spawned: the queue's one-run-per-user rule
@@ -1956,7 +2041,7 @@ def _check_scheduled_jobs() -> None:
                         # redeploy instead of vanishing with the process.
                         try:
                             if jobqueue.enqueue(uid, "search"):
-                                print(f'[scheduler] Queued search for user {uid} at hour {sh}')
+                                print(f'[scheduler] Queued search for user {uid}, to be ready by {sh}:00')
                             else:
                                 print(f'[scheduler] Search already in flight for user {uid}; skipped')
                         except jobqueue.DailyCapReached as _cap:
@@ -3745,9 +3830,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                     all_jobs_data.append(j)
 
                 if not all_jobs_data:
-                    # Nothing new: nothing is sent (2026-11-15). This early exit was missed when the
-                    # daily message was rewritten (#130) and still pushed "No new jobs found this run".
-                    database.log_activity(user_id, "jobs_searched", "Search returned no new results")
+                    _finish_empty_search(user_id, by_user)
                     return
 
                 # ── URL check for new jobs ───────────────────────────────────────
@@ -3846,6 +3929,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                     conn = database.get_db()
                     try:
                         inserted = 0; new_jobs_info = []; skipped_rej = 0
+                        _skip_passed = _skip_blocked = 0
                         _gate_tally = zeropicks.Tally()
                         _rel_fail = 0; _rel_err = ""
                         # Phase 5b: this search's jobs are the ones above this id.
@@ -3855,9 +3939,11 @@ def run_job_search(user_id: int, by_user: bool = False):
                             _jt = j.get("job_title","").strip().lower()
                             if (_jc, _jt) in _rej_set:
                                 skipped_rej += 1
+                                _skip_passed += 1
                                 continue
                             if _block_set and database.company_key(_jc) in _block_set:
                                 skipped_rej += 1
+                                _skip_blocked += 1
                                 continue
                             if j.get("match_score", 0) <= 0:
                                 continue
@@ -4075,12 +4161,18 @@ def run_job_search(user_id: int, by_user: bool = False):
                                        {"added": int(inserted or 0), "titles": len(titles), "first": _first_search,
                                         "trigger": "manual" if by_user else "scheduled",
                                         "locked": int(locked_n or 0), "held": int(held_n or 0),
-                                        "skipped_rejected_pattern": int(skipped_rej or 0)})
+                                        "skipped_rejected_pattern": int(skipped_rej or 0),   # all three below
+                                        "skipped_passed": _skip_passed, "skipped_blocked": _skip_blocked,
+                                        "skipped_title": _gate_tally.title, "skipped_location": _gate_tally.location,
+                                        "skipped_title_and_location": _gate_tally.both})
                                 if _first_search:
                                     _first_matches_email(user_id, inserted)
                                     if not inserted and not held_n and not locked_n:
                                         _alert_zero_first_search(user_id)
-                                database.log_activity(user_id, "jobs_searched", f"Found {inserted} new job(s) across {len(titles)} title search(es) ({skipped_rej} rejected-pattern matches skipped)"
+                                database.log_activity(user_id, "jobs_searched", f"Found {inserted} new job(s) across {len(titles)} title search(es) ({skipped_rej} skipped: "
+                                                      f"{_skip_passed} passed on before, {_skip_blocked} blocked company, "
+                                                      f"{_gate_tally.title} title, {_gate_tally.location} location, "
+                                                      f"{_gate_tally.both} title and location)"
                                                       + (f"; {locked_n} more need a higher plan" if locked_n else "")
                                                       + (f"; {held_n} kept for the coming days" if held_n else "")
                                                       + ("; today's picks were already released before this search, so nothing was announced"

@@ -5,7 +5,8 @@ It is the message people get most. Until 2026-11-15 it was a system log signed
 by Noa: "🎯 3 new role(s) for review", subject "Job Hunter Notification", link
 re-check counts, raw errors, and a daily "no new matches today". The copy here
 was approved in the lifecycle-emails review (13 Nov): Noa says what she found
-and why the best ones fit; a day with nothing new sends nothing.
+and why the best ones fit. A day with nothing new sent nothing until 2026-12-08: it looked
+like a search that never ran, so it now gets one short line (no_picks).
 
 Pure functions, no I/O: app.py decides who gets what and sends it.
 """
@@ -101,3 +102,16 @@ def more_picks(first_name: str, top: list, total: int, link: str, later: int = 0
     (2026-11-16: up to 7 per search, on top of the day's). It does not say
     "today's" - those are separate."""
     return _letter(first_name, top, total, link, _more_words, later)
+
+
+def no_picks(first_name: str, link: str, later: int = 0) -> dict:
+    """The day's search ran and found nothing new (8 Dec 2026). No "tomorrow": a
+    weekly plan or weekdays-only user is not searched tomorrow."""
+    hi = "Hi %s," % first_name.strip() if (first_name or "").strip() else "Hi,"
+    app = link.rstrip("/")
+    extra = later_line(later, app + "#deferred")
+    body = ("%s\n\nI searched today and found nothing new that fits you. I'll keep looking.\n\n"
+            "Want me to look wider? Add a job title or a location:\n%s\n\n%s%s\n\n%s"
+            % (hi, app + "?view=prefs", (extra + "\n\n") if extra else "", NOA_SIG, FOOTER))
+    return {"push": "I searched today and found nothing new that fits you. I'll keep looking.",
+            "subject": "Nothing new today", "body": body}
