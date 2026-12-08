@@ -27,6 +27,7 @@ function readInitialNav(): { view: View; tab: DashboardTab; resolved: boolean } 
     const params = new URLSearchParams(window.location.search);
     const v = params.get("view") || window.location.hash.replace("#", "");
     if (v === "applied") return { view: "dashboard", tab: "applied", resolved: true };
+    if (v === "deferred") return { view: "dashboard", tab: "deferred", resolved: true };
     if (v === "dashboard") return { view: "dashboard", tab: "queue", resolved: true };
     const saved = JSON.parse(sessionStorage.getItem(NAV_KEY) || "null");
     if (saved && (saved.view === "swipe" || saved.view === "dashboard")) {
