@@ -33,7 +33,18 @@ def _role(title: str, company: str) -> str:
     return "%s at %s" % (title, company) if company else title
 
 
-def _letter(first_name: str, top: list, total: int, link: str, words) -> dict:
+def later_line(later: int, link: str) -> str:
+    """One line about the jobs the user saved for later (8 Dec 2026). Launch week:
+    12 users who got picks and never approved one had put them in "later"
+    instead - one had 20 there. The daily letter now reminds them."""
+    later = int(later or 0)
+    if later <= 0:
+        return ""
+    what = "1 job you saved for later is" if later == 1 else "%d jobs you saved for later are" % later
+    return "%s still waiting for a yes or no:\n%s" % (what, link)
+
+
+def _letter(first_name: str, top: list, total: int, link: str, words, later: int = 0) -> dict:
     total = max(int(total or 0), 1)
     top = [(t, c, w) for t, c, w in (top or []) if (t or "").strip()][:3]
     hi = "Hi %s," % first_name.strip() if (first_name or "").strip() else "Hi,"
@@ -50,7 +61,9 @@ def _letter(first_name: str, top: list, total: int, link: str, words) -> dict:
         reason = first_sentence(why)
         blocks.append(_role(title, company) + ("\n" + reason if reason else ""))
     middle = ("\n\n".join(blocks) + "\n\n") if blocks else ""
-    body = "%s\n\n%s\n\n%s%s\n\n%s\n\n%s\n\n%s" % (hi, opening, middle, closing, link, NOA_SIG, FOOTER)
+    extra = later_line(later, link.rstrip("/") + "#deferred")
+    body = "%s\n\n%s\n\n%s%s\n\n%s\n\n%s%s\n\n%s" % (hi, opening, middle, closing, link,
+                                                    (extra + "\n\n") if extra else "", NOA_SIG, FOOTER)
     return {"push": push, "subject": subject, "body": body}
 
 
@@ -74,17 +87,17 @@ def _more_words(total, best):
             "Your search found %d more. The best of them:" % total)
 
 
-def new_picks(first_name: str, top: list, total: int, link: str) -> dict:
+def new_picks(first_name: str, top: list, total: int, link: str, later: int = 0) -> dict:
     """{"push", "subject", "body"} for `total` new picks.
 
     `top` is the best of them, best first: (title, company, why_relevant); up to
     three are named. `total` is how many came in, so the numbers are the user's own.
     """
-    return _letter(first_name, top, total, link, _today_words)
+    return _letter(first_name, top, total, link, _today_words, later)
 
 
-def more_picks(first_name: str, top: list, total: int, link: str) -> dict:
+def more_picks(first_name: str, top: list, total: int, link: str, later: int = 0) -> dict:
     """The same letter for the picks a search the USER started brought
     (2026-11-16: up to 7 per search, on top of the day's). It does not say
     "today's" - those are separate."""
-    return _letter(first_name, top, total, link, _more_words)
+    return _letter(first_name, top, total, link, _more_words, later)

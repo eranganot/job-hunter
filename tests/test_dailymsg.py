@@ -196,3 +196,20 @@ def test_the_search_no_longer_sends_system_lines_to_users():
     # and the button the user presses says so: that is what gives its search picks of its own
     # (2026-11-24: the call also carries priority=PRIORITY_USER - test_search_pileup.py)
     assert 'jobqueue.enqueue(uid, "search", payload={"by_user": True},' in inspect.getsource(app)
+
+
+def test_the_letter_reminds_about_jobs_saved_for_later():
+    """8 Dec 2026: users who got picks but never approved had put them in "later"."""
+    import dailymsg
+    body = dailymsg.new_picks("Dana", [("PM", "Acme", "Fits.")], 3, "https://x.test/app", later=4)["body"]
+    assert "4 jobs you saved for later are still waiting" in body
+    assert "https://x.test/app#deferred" in body
+    assert body.index("#deferred") < body.index("Noa")
+    one = dailymsg.more_picks("", [("PM", "Acme", "")], 1, "https://x.test/app", later=1)["body"]
+    assert "1 job you saved for later is still waiting" in one
+
+
+def test_no_later_line_when_nothing_is_saved():
+    import dailymsg
+    body = dailymsg.new_picks("Dana", [("PM", "Acme", "Fits.")], 3, "https://x.test/app")["body"]
+    assert "saved for later" not in body and "#deferred" not in body

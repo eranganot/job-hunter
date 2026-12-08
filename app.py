@@ -1201,13 +1201,16 @@ def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0
                      % ",".join("?" * len(urls))) + "ORDER BY " + entitlements._RANK + " DESC LIMIT 3",
                     [user_id] + urls).fetchall() if urls else [])]
                 row = c.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+                # Jobs saved for later get a line in the letter (8 Dec 2026, dailymsg.later_line).
+                later = c.execute("SELECT COUNT(*) FROM jobs WHERE user_id=? AND status='deferred'",
+                                  (user_id,)).fetchone()[0]
             finally:
                 c.close()
             if not top:
                 top = [(i.get("title"), i.get("company"), "") for i in new_jobs_info[:3]]
             name = ((row["name"] if row else "") or "").strip()
             m = (dailymsg.more_picks if by_user else dailymsg.new_picks)(
-                name.split()[0] if name else "", top, inserted, MOBILE_URL.rstrip("/") + "/app")
+                name.split()[0] if name else "", top, inserted, MOBILE_URL.rstrip("/") + "/app", later=later)
             push, subject, body = m["push"], m["subject"], m["body"]
         except Exception as exc:
             print(f"[run-search] ERROR could not write Noa's message, sending the short one: {exc}")
