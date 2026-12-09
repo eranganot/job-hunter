@@ -28,8 +28,7 @@ def _channel_of(db, email):
 @pytest.mark.parametrize("channel, fields", [
     ("telegram", {"telegram_token": "t", "telegram_chat_id": ""}),
     ("telegram", {"telegram_token": "", "telegram_chat_id": "c"}),
-    ("email",    {"email_address": "  "}),
-    ("telegram,email", {"telegram_token": "t", "telegram_chat_id": "c", "email_address": ""}),  # one good, one empty
+    ("telegram,whatsapp", {"telegram_token": "t", "telegram_chat_id": "c"}),  # one good, one that cannot send
 ])
 def test_a_channel_that_could_never_send_is_refused_with_the_reason(stack, users, channel, fields):
     before = _channel_of(stack["db"], "alice@example.test")
@@ -37,8 +36,17 @@ def test_a_channel_that_could_never_send_is_refused_with_the_reason(stack, users
         "/api/save-notifications", dict(fields, notification_channel=channel))
     assert status == 400, (status, body)
     err = json.loads(body)["error"]
-    assert "not connected" in err or "no address is set" in err
+    assert "not connected" in err or "no address is set" in err or "WhatsApp" in err
     assert _channel_of(stack["db"], "alice@example.test") == before      # nothing stored
+
+
+def test_email_with_no_address_of_its_own_goes_to_the_sign_in_address(stack, users):
+    """9 Dec 2026: the email channel falls back to the account's sign-up address,
+    so choosing Email with the address box empty is a channel that can send."""
+    status, _l, body = users["a"].post_json("/api/save-notifications",
+                                            {"notification_channel": "email", "email_address": "  "})
+    assert status == 200, body
+    assert _channel_of(stack["db"], "alice@example.test") == "email"
 
 
 def test_a_complete_channel_saves_and_a_later_partial_save_reads_what_is_stored(stack, users):

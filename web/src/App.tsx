@@ -3980,7 +3980,7 @@ function NotificationChannels({ me }: { me: any }) {
         </div>
       )}
       {has("email") && (
-        <input value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder="Send alerts to…" className={input} />
+        <input value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder={me.email ? `${me.email} (your sign-in address)` : "Send alerts to…"} className={input} />
       )}
       <div className="flex gap-2 mt-3">
         <button onClick={save} disabled={busy} className="flex-1 py-2.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-xl text-sm font-medium disabled:opacity-60">Save channels</button>

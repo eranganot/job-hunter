@@ -1372,6 +1372,23 @@ _CHANNEL_MISSING_TEXT = {
 }
 
 
+def _email_target(values) -> str:
+    """Where the email channel sends: the address set in Settings -> Notifications
+    (user_profiles.email_address), else the account's sign-up address
+    (`account_email`, joined in by deliver_notification and save-notifications).
+    Since 9 Dec 2026 new accounts have the email channel on with no address of
+    their own: Noa's daily letter had reached only the 5 users who turned web push
+    on. `values`: a dict or a DB row."""
+    for key in ("email_address", "account_email"):
+        try:
+            v = str(values[key] or "").strip()
+        except (KeyError, IndexError):
+            v = ""
+        if v:
+            return v
+    return ""
+
+
 def _channel_missing(channel: str, values) -> str:
     """'' when `channel` has what it needs in `values` (a dict or a DB row),
     else the sentence saying what is missing."""
@@ -1380,6 +1397,9 @@ def _channel_missing(channel: str, values) -> str:
             return str(values[key] or "").strip()
         except (KeyError, IndexError):
             return ""
+    if channel == "email":
+        # The notification address, else the sign-up address (9 Dec 2026).
+        return "" if _email_target(values) else _CHANNEL_MISSING_TEXT[channel]
     for key in _CHANNEL_NEEDS.get(channel, ()):
         if not _v(key):
             return _CHANNEL_MISSING_TEXT[channel]
@@ -1416,7 +1436,8 @@ def deliver_notification(user_id: int, message: str, url_suffix: str = "", push_
     conn = database.get_db()
     try:
         p = conn.execute(
-            "SELECT * FROM user_profiles WHERE user_id=?", (user_id,)
+            "SELECT p.*, u.email AS account_email FROM user_profiles p JOIN users u ON u.id = p.user_id "
+            "WHERE p.user_id=?", (user_id,)
         ).fetchone()
     finally:
         conn.close()
@@ -1469,7 +1490,7 @@ def deliver_notification(user_id: int, message: str, url_suffix: str = "", push_
                 send_whatsapp(p["twilio_account_sid"], p["twilio_auth_token"],
                               p["whatsapp_number"], msg_with_link)
             elif channel == "email":
-                send_email(to_addr=p["email_address"], subject=subject or "Job Hunter Notification",
+                send_email(to_addr=_email_target(p), subject=subject or "Job Hunter Notification",
                            body=msg_with_link, as_noa=True)
             else:
                 continue
@@ -8980,7 +9001,8 @@ class Handler(BaseHTTPRequestHandler):
                 _cur = {}
                 _pc = database.get_db()
                 try:
-                    _row = _pc.execute("SELECT * FROM user_profiles WHERE user_id=?", (user_id,)).fetchone()
+                    _row = _pc.execute("SELECT p.*, u.email AS account_email FROM user_profiles p "
+                                   "JOIN users u ON u.id = p.user_id WHERE p.user_id=?", (user_id,)).fetchone()
                 finally:
                     _pc.close()
                 if _row:

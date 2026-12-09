@@ -37,7 +37,8 @@ def google_db(monkeypatch):
         CREATE UNIQUE INDEX idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
         CREATE TABLE user_profiles (
             user_id            INTEGER PRIMARY KEY,
-            schedule_frequency TEXT DEFAULT 'weekly'
+            schedule_frequency TEXT DEFAULT 'weekly',
+            notification_channel TEXT DEFAULT 'none'
         );
         CREATE TABLE sessions (
             token        TEXT PRIMARY KEY,
@@ -69,6 +70,7 @@ def test_creates_new_google_user(google_db):
     prof = google_db.execute(
         "SELECT * FROM user_profiles WHERE user_id=?", (user["id"],)).fetchone()
     assert prof is not None
+    assert prof["notification_channel"] == "email"      # Noa's daily letter by email (9 Dec 2026)
 
 
 def test_admin_email_gets_admin_role(google_db):

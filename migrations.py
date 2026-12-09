@@ -1469,6 +1469,25 @@ def m0058_beta_searches_daily(conn):
                  "AND user_id IN (SELECT id FROM users WHERE plan='beta')")
 
 
+def m0059_daily_letter_by_email(conn):
+    """Noa's daily letter goes by email to every account that never chose a channel
+    (9 Dec 2026). The default was 'none', so the letter reached only web push, which
+    5 of ~100 users turned on: users had their search every morning and heard nothing
+    (a user's email that day: "Noa is supposed to send jobs every morning?").
+    A 'none' chosen on purpose cannot be told from the default (same as m0058), so
+    those move too; Settings turns it off. With no notification address set the
+    letter goes to the sign-up address (app._email_target). Accounts that opted out of Noa's emails
+    (lifecycle_opt_out), the test account and accounts being deleted are left alone.
+    Channels already chosen (email, Telegram) are left as they are.
+    Idempotent."""
+    conn.execute(
+        "UPDATE user_profiles SET notification_channel='email' "
+        "WHERE TRIM(COALESCE(notification_channel, 'none')) IN ('', 'none') "
+        "AND user_id IN (SELECT id FROM users WHERE COALESCE(lifecycle_opt_out, 0)=0 "
+        "AND delete_after IS NULL AND email NOT LIKE '%@job-hunter.test' "
+        "AND COALESCE(email, '') <> '')")
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1528,6 +1547,7 @@ MIGRATIONS = [
     (56, "job_types",                   m0056_job_types),
     (57, "trial_verdict_backfill",      m0057_trial_verdict_backfill),
     (58, "beta_searches_daily",         m0058_beta_searches_daily),
+    (59, "daily_letter_by_email",       m0059_daily_letter_by_email),
 ]
 
 
