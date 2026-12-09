@@ -404,3 +404,108 @@ def test_rerun_today_never_runs_a_source_that_is_switched_off(conn, monkeypatch)
     calls = []
     out = paidpool.rerun_today(lambda: _NoClose(conn), "apify", NOW, {"apify": _fake(_jobs(1), seen=calls)})
     assert out["status"] == "off" and calls == []
+
+
+# ── wider title coverage: several requests a day (2026-12-09) ───────────────
+# One request of 12 titles reached 12 of 330 users' titles a day, while 39% of
+# active users got fewer than 7 new matches a day and every free allowance was
+# mostly unused.
+
+def _many_titles(conn, n):
+    titles = ["Role %03d" % i for i in range(n)]
+    _add_users(conn, [[t] for t in titles])
+    return titles
+
+
+def _no_sleep(_s):
+    pass
+
+
+def test_groups_cover_every_title_once_and_the_first_group_is_todays_single_request(conn):
+    _many_titles(conn, 40)
+    for d in range(3):
+        plan = paidpool.title_plan(conn, NOW + timedelta(days=d))
+        flat = [t for g in plan["groups"] for t in g]
+        assert plan["groups"][0] == plan["titles"]
+        assert sorted(flat) == sorted(set(flat)) and len(flat) == plan["after_collapse"]
+        assert all(len(g) <= paidpool.MAX_TITLES for g in plan["groups"])
+
+
+def test_a_source_short_of_matches_asks_every_group(conn, monkeypatch):
+    """Hirebase-like: each group returns one job, far under the budget."""
+    monkeypatch.setenv("HIREBASE_API_KEY", "k")
+    _many_titles(conn, 40)                                     # 42 titles -> 4 groups
+    seen = []
+
+    def one_each(titles, limit):
+        seen.append((list(titles), limit))
+        return _jobs(1, prefix="g%d-" % len(seen))
+    res = paidpool.run_source(conn, "hirebase", NOW, {"hirebase": one_each}, sleep=_no_sleep)
+    assert res["status"] == "ok" and len(seen) == 4 and res["fetched"] == 4 and res["added"] == 4
+    assert sorted(t for g, _ in seen for t in g) == sorted(set(t for g, _ in seen for t in g))
+    assert "titles asked 42 of 42" in res["detail"] and "4 request(s)" in res["detail"]
+    assert paidpool.spent(conn, "hirebase", NOW) == 4          # billed = returned, as before
+
+
+def test_a_source_that_fills_every_request_never_passes_the_days_budget(conn, monkeypatch):
+    """TheirStack-like: every request returns all it may. The day's budget is
+    spread over groups and never exceeded; the ledger equals what came back."""
+    monkeypatch.setenv("THEIRSTACK_API_KEY", "k")
+    _many_titles(conn, 60)
+    budget = paidpool.budget_today(conn, "theirstack", NOW)
+    seen = []
+
+    def full(titles, limit):
+        seen.append(limit)
+        return _jobs(limit, prefix="f%d-" % len(seen))
+    res = paidpool.run_source(conn, "theirstack", NOW, {"theirstack": full}, sleep=_no_sleep)
+    assert res["fetched"] == budget == sum(seen) and len(seen) > 1
+    assert paidpool.spent(conn, "theirstack", NOW) == budget <= paidpool.cap("theirstack")
+
+
+def test_an_error_on_a_later_request_keeps_what_came_before_and_gives_a_4xx_back(conn, monkeypatch):
+    monkeypatch.setenv("HIREBASE_API_KEY", "k")
+    _many_titles(conn, 40)
+    calls = []
+
+    def second_fails(titles, limit):
+        calls.append(limit)
+        if len(calls) == 2:
+            raise paidpool.SourceError("HTTP 429 too many requests", code=429)
+        return _jobs(2, prefix="e%d-" % len(calls))
+    res = paidpool.run_source(conn, "hirebase", NOW, {"hirebase": second_fails}, sleep=_no_sleep)
+    assert res["status"] == "ok" and res["fetched"] == 2 and len(calls) == 2
+    assert "stopped after an error on request 2" in res["detail"]
+    assert paidpool.spent(conn, "hirebase", NOW) == 2          # the refused request was given back
+
+
+def test_an_error_on_the_first_request_is_still_the_days_error(conn, monkeypatch):
+    monkeypatch.setenv("HIREBASE_API_KEY", "k")
+    _many_titles(conn, 40)
+    res = paidpool.run_source(conn, "hirebase", NOW,
+                              {"hirebase": _fake(exc=paidpool.SourceError("HTTP 401", code=401))},
+                              sleep=_no_sleep)
+    assert res["status"] == "error" and paidpool.spent(conn, "hirebase", NOW) == 0
+
+
+def test_apify_is_still_one_request(conn, monkeypatch):
+    monkeypatch.setenv("APIFY_TOKEN", "k")
+    _many_titles(conn, 40)
+    seen = []
+    paidpool.run_source(conn, "apify", NOW, {"apify": _fake(_jobs(3), seen=seen)}, sleep=_no_sleep)
+    assert len(seen) == 1
+
+
+def test_the_request_and_time_limits(conn, monkeypatch):
+    monkeypatch.setenv("HIREBASE_API_KEY", "k")
+    _many_titles(conn, 100)                                    # 102 titles -> 9 groups
+    monkeypatch.setenv("JH_POOL_MAX_REQUESTS", "3")
+    seen = []
+    paidpool.run_source(conn, "hirebase", NOW, {"hirebase": _fake([], seen=seen)}, sleep=_no_sleep)
+    assert len(seen) == 3
+    monkeypatch.delenv("JH_POOL_MAX_REQUESTS")
+    seen.clear()
+    ticks = iter([0, 50, 130, 200, 300, 400, 500, 600, 700])     # start, then before requests 2, 3, ...
+    res = paidpool.run_source(conn, "hirebase", NOW + timedelta(days=1), {"hirebase": _fake([], seen=seen)},
+                              sleep=_no_sleep, clock=lambda: next(ticks))
+    assert len(seen) == 2 and "time limit" in res["detail"]

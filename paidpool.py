@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -87,6 +88,14 @@ def enabled_sources() -> list:
 RUN_AFTER_HOUR = 6           # Israel time: the daily pull happens after 06:00
 POOL_MAX_AGE_DAYS = 14       # a user's search reads pool jobs fetched this recently
 MAX_TITLES = 12              # titles per provider request
+# 2026-12-09: a title-searched source asks the day's titles in groups of
+# MAX_TITLES, one request per group, until its daily budget is spent, every
+# title was asked, or these limits are hit. One request of 12 titles reached
+# 12 of 330 users' titles a day while 39% of active users got under 7 matches.
+MAX_REQUESTS_PER_RUN = 30    # JH_POOL_MAX_REQUESTS overrides
+RUN_SECONDS = 120            # no new request starts after this many seconds
+REQUEST_GAP_SECONDS = 1.0    # politeness between one source's requests
+TITLE_SEARCHED = ("theirstack", "hirebase", "fantastic")   # Apify pulls Ethosia whole
 HTTP_TIMEOUT = 40
 APIFY_TIMEOUT = 280          # run-sync waits for the actor (Apify caps it at 300s)
 ETHOSIA_ACTOR = "getascraper~ethosia-scraper"
@@ -409,7 +418,34 @@ def title_plan(conn, now=None) -> dict:
     senior_slots = min(len(senior), MAX_TITLES - min(MIN_ROTATING_SLOTS, len(others)))
     picked = _rotate(senior, senior_slots, day)
     picked += _rotate(others, MAX_TITLES - len(picked), day)
-    return {"titles": picked, "total": len(counts), "after_collapse": len(kept), "senior": len(senior)}
+    return {"titles": picked, "groups": _groups(senior, others, senior_slots, day),
+            "total": len(counts), "after_collapse": len(kept), "senior": len(senior)}
+
+
+def _groups(senior: list, others: list, senior_slots: int, day: int) -> list:
+    """Every title, in request-sized groups. Group 0 is exactly the day's
+    first request (title_plan's `titles`); later groups keep the same mix of
+    senior and other titles. Both lists start where today's rotation starts,
+    so a source whose budget ends early still reaches different titles each day."""
+    def from_start(items, k):
+        if len(items) <= k:
+            return list(items)
+        start = (day * k) % len(items)
+        return [items[(start + i) % len(items)] for i in range(len(items))]
+
+    s = from_start(senior, senior_slots)
+    o = from_start(others, MAX_TITLES - senior_slots)
+    groups = []
+    while s or o:
+        k = min(len(s), senior_slots if o else MAX_TITLES)
+        g, s = s[:k], s[k:]
+        k = min(len(o), MAX_TITLES - len(g))
+        g, o = g + o[:k], o[k:]
+        if len(g) < MAX_TITLES and s:
+            k = MAX_TITLES - len(g)
+            g, s = g + s[:k], s[k:]
+        groups.append(g)
+    return groups
 
 
 def pool_titles(conn, now=None) -> list:
@@ -446,35 +482,81 @@ def _store(conn, name, jobs):
     return added
 
 
-def run_source(conn, name, now=None, fetchers=None) -> dict:
+def _max_requests() -> int:
+    try:
+        return max(1, int(os.environ.get("JH_POOL_MAX_REQUESTS", MAX_REQUESTS_PER_RUN)))
+    except ValueError:
+        return MAX_REQUESTS_PER_RUN
+
+
+def run_source(conn, name, now=None, fetchers=None, sleep=time.sleep, clock=time.monotonic) -> dict:
     """Run one provider once. Returns {status, fetched, added, detail}.
-    status: ok | no_key | no_titles | budget_spent | error."""
+    status: ok | no_key | no_titles | budget_spent | error.
+
+    A title-searched source asks the day's title groups one request each,
+    each request given a fair share of what is left of the day's budget
+    (unused shares flow on to later groups), until the budget is spent, every
+    group was asked, MAX_REQUESTS_PER_RUN, or RUN_SECONDS. Every request is
+    reserved before and settled after, exactly as the single request was, so
+    the free-allowance guarantee is unchanged. Apify (Ethosia) is pulled whole
+    in one request. An error on a later request keeps what came before."""
     if not api_key(name):
         return {"status": "no_key", "fetched": 0, "added": 0, "detail": "no API key set"}
     plan = title_plan(conn, now)
     titles = plan["titles"]
     if not titles and name != "apify":            # Ethosia is pulled whole, newest first
         return {"status": "no_titles", "fetched": 0, "added": 0, "detail": "no user titles to search"}
-    limit = budget_today(conn, name, now)
-    if limit <= 0 or not reserve(conn, name, limit, now):
+    budget = budget_today(conn, name, now)
+    if budget <= 0:
         return {"status": "budget_spent", "fetched": 0, "added": 0,
                 "detail": "monthly cap reached (%d of %d)" % (spent(conn, name, now), cap(name))}
+    groups = (plan.get("groups") or [titles]) if name in TITLE_SEARCHED else [titles]
+    groups = groups[:_max_requests()]
     fetch = (fetchers or FETCHERS)[name]
-    try:
-        jobs = fetch(titles, limit)
-    except SourceError as e:
-        # A timeout / 5xx may have been billed: keep the whole reservation
-        # (over-count, never under-count). A 4xx was not: give it back.
-        if not e.billed_maybe:
-            settle(conn, name, limit, 0, now)
-        return {"status": "error", "fetched": 0, "added": 0, "detail": str(e)}
-    except Exception as e:   # a parsing bug - same rule
-        return {"status": "error", "fetched": 0, "added": 0, "detail": "%s: %s" % (type(e).__name__, e)}
-    settle(conn, name, limit, len(jobs), now)
-    added = _store(conn, name, jobs)
-    return {"status": "ok", "fetched": len(jobs), "added": added,
-            "detail": "requested %d, got %d, %d new to the pool; titles asked %d of %d (%d after folding, %d senior)"
-                      % (limit, len(jobs), added, len(titles), plan["total"], plan["after_collapse"], plan["senior"])}
+    started = clock()
+    asked = requests = fetched = added = requested = 0
+    stopped = ""
+    for i, group in enumerate(groups):
+        left = budget - requested
+        if left <= 0:
+            break
+        if i and clock() - started >= RUN_SECONDS:
+            stopped = "; stopped at the %ds time limit" % RUN_SECONDS
+            break
+        limit = max(1, -(-left // (len(groups) - i)))   # ceil(left / groups still to ask)
+        if not reserve(conn, name, limit, now):
+            if not requests:
+                return {"status": "budget_spent", "fetched": 0, "added": 0,
+                        "detail": "monthly cap reached (%d of %d)" % (spent(conn, name, now), cap(name))}
+            break
+        if i:
+            sleep(REQUEST_GAP_SECONDS)
+        try:
+            jobs = fetch(group, limit)
+        except SourceError as e:
+            # A timeout / 5xx may have been billed: keep the whole reservation
+            # (over-count, never under-count). A 4xx was not: give it back.
+            if not e.billed_maybe:
+                settle(conn, name, limit, 0, now)
+            if not requests:
+                return {"status": "error", "fetched": 0, "added": 0, "detail": str(e)}
+            stopped = "; stopped after an error on request %d: %s" % (i + 1, str(e)[:120])
+            break
+        except Exception as e:   # a parsing bug - same rule
+            if not requests:
+                return {"status": "error", "fetched": 0, "added": 0, "detail": "%s: %s" % (type(e).__name__, e)}
+            stopped = "; stopped after an error on request %d: %s: %s" % (i + 1, type(e).__name__, str(e)[:100])
+            break
+        settle(conn, name, limit, len(jobs), now)
+        requests += 1
+        asked += len(group)
+        requested += len(jobs)          # what was billed counts against the day's budget
+        fetched += len(jobs)
+        added += _store(conn, name, jobs)
+    return {"status": "ok", "fetched": fetched, "added": added,
+            "detail": "budget %d, %d request(s), got %d, %d new to the pool; titles asked %d of %d (%d after folding, %d senior)%s"
+                      % (budget, requests, fetched, added, asked, plan["total"], plan["after_collapse"],
+                         plan["senior"], stopped)}
 
 
 def check_key(name: str) -> dict:
