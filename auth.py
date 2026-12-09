@@ -176,6 +176,13 @@ def _start_promotion(conn, user_id, role):
 # Tuesdays only. The plan still decides: the scheduler runs a Free account weekly
 # whatever is stored here (app._plan_search_schedule).
 DEFAULT_SEARCH_FREQUENCY = "daily"
+# Noa's daily letter reaches a new account by email (9 Dec 2026). The default was
+# 'none', so the letter went only to web push - which 5 of ~100 users ever turned
+# on - and the morning search ended in silence for everyone else. With no
+# notification address set, the letter goes to the sign-up address
+# (app._email_target); user_profiles.email_address stays the applicant email the
+# CV fills. Settings -> Notifications changes or turns it off.
+DEFAULT_NOTIFICATION_CHANNEL = "email"
 
 
 def create_user(name: str, email: str, password: str):
@@ -199,8 +206,8 @@ def create_user(name: str, email: str, password: str):
         )
         user_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute(
-            "INSERT INTO user_profiles (user_id, schedule_frequency) VALUES (?,?)",
-            (user_id, DEFAULT_SEARCH_FREQUENCY)
+            "INSERT INTO user_profiles (user_id, schedule_frequency, notification_channel) VALUES (?,?,?)",
+            (user_id, DEFAULT_SEARCH_FREQUENCY, DEFAULT_NOTIFICATION_CHANNEL)
         )
         _start_promotion(conn, user_id, role)
         conn.commit()
@@ -622,8 +629,8 @@ def find_or_create_google_user(google_sub: str, email: str, name: str = "", avat
         )
         user_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute(
-            "INSERT INTO user_profiles (user_id, schedule_frequency) VALUES (?,?)",
-            (user_id, DEFAULT_SEARCH_FREQUENCY)
+            "INSERT INTO user_profiles (user_id, schedule_frequency, notification_channel) VALUES (?,?,?)",
+            (user_id, DEFAULT_SEARCH_FREQUENCY, DEFAULT_NOTIFICATION_CHANNEL)
         )
         _start_promotion(conn, user_id, role)
         conn.commit()
