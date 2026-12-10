@@ -301,3 +301,53 @@ def test_the_scheduler_and_the_app_agree_on_which_days_have_a_search():
     assert not app._search_runs_today("weekly", 6, 0, None, 0)            # weekly on Sunday, Monday today
     assert app._search_runs_today("weekly", 6, 0, None, 6)
     assert not app._search_runs_today("daily", None, 0, "2026-11-01", 0)  # paused
+
+
+def _set_types(stack, uid, types):
+    db = stack["db"].get_db()
+    try:
+        if db.execute("SELECT 1 FROM user_profiles WHERE user_id=?", (uid,)).fetchone():
+            db.execute("UPDATE user_profiles SET job_types=? WHERE user_id=?", (json.dumps(types), uid))
+        else:
+            db.execute("INSERT INTO user_profiles (user_id, job_types) VALUES (?,?)", (uid, json.dumps(types)))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _retitle(stack, job_id, title):
+    db = stack["db"].get_db()
+    try:
+        db.execute("UPDATE jobs SET title=? WHERE id=?", (title, job_id))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_reserve_respects_the_job_type_chosen_after_the_search(stack):
+    """2026-12-10: a user's search held a full-time Office Manager on 8 Dec, she
+    chose part-time + temporary that afternoon, and on 10 Dec the reserve released
+    it as "today's pick". The release now checks the type she wants today."""
+    _c, uid = _fresh_user(stack, "dp-type@example.test")
+    _set_types(stack, uid, [])                                  # any type at search time
+    ids = _search(stack, uid, list(range(60, 70)))              # 10 matches: 7 out, 3 held
+    _release(stack, uid)
+    held = [i for i, st in _status(stack, uid).items() if st == entitlements.HELD]
+    assert len(held) == 3
+    _retitle(stack, held[0], "Office Manager")                  # states no type = full-time
+    _retitle(stack, held[1], "Office Manager (Part-time)")
+    _retitle(stack, held[2], "Office Manager - Maternity Leave Cover")
+    _set_types(stack, uid, ["part_time", "temporary"])          # chosen after the search
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    released = {i for i, _u in _release(stack, uid, now=tomorrow)}
+    assert released == {held[1], held[2]}
+    assert _status(stack, uid)[held[0]] == entitlements.HELD   # kept back, never shown
+
+
+def test_reserve_without_a_type_choice_releases_as_before(stack):
+    _c, uid = _fresh_user(stack, "dp-type2@example.test")
+    _set_types(stack, uid, [])
+    _search(stack, uid, list(range(60, 70)))
+    _release(stack, uid)
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    assert len(_release(stack, uid, now=tomorrow)) == 3
