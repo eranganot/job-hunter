@@ -2589,6 +2589,12 @@ def run_job_search(user_id: int, by_user: bool = False):
                 titles, keywords, locations = [], [], ["Tel Aviv"]
             if not locations: locations = ["Tel Aviv"]
             job_types = jobtype.clean(profile["job_types"])   # [] = any type
+            try:
+                import worksetup as _ws_mod
+                work_setups = _ws_mod.clean(profile["work_setups"])   # [] = any setup (2026-12-12)
+            except Exception as _wse:
+                print(f"[search] WARNING could not read the work setup choice, using any: {_wse}")
+                work_setups = []
             # NOTE: no hardcoded title default. If the user has no target titles,
             # leave the list empty so the title filter does not restrict to a single
             # role (previously this forced everyone into "Senior Product Manager").
@@ -3238,7 +3244,19 @@ def run_job_search(user_id: int, by_user: bool = False):
                             print(f"[search] ERROR job type filter failed, nothing filtered: {_jt_err}")
                         _search_mark(user_id, "job-type")
 
-                    if not all_raw and not job_types:
+                    # -- Work setup (worksetup.py, 2026-12-12): every job gets its setup for
+                    #    the card; a job that STATES a setup the user did not pick is dropped.
+                    #    Unstated ones stay (ranked lower at insert). No choice = all kept.
+                    try:
+                        import worksetup as _ws_mod
+                        _wsf_before = len(all_raw)
+                        all_raw = _ws_mod.keep(all_raw, work_setups)
+                        if work_setups:
+                            print(f"[search] Work setup {'+'.join(work_setups)}: {_wsf_before} -> {len(all_raw)}")
+                    except Exception as _wsf_err:
+                        print(f"[search] ERROR work setup filter failed, nothing filtered: {_wsf_err}")
+
+                    if not all_raw and not job_types and not work_setups:
                         return []
 
                     # -- Score against user CV + preferences --
@@ -3340,12 +3358,17 @@ def run_job_search(user_id: int, by_user: bool = False):
                         # (asked for, sent cut at 2,000 chars). Keep the job's own,
                         # whole text instead (2026-12-08, descfill.py).
                         _full = {b.get("url"): (b.get("full_description") or "") for b in batch_ if b.get("url")}
+                        # Work setup worked out before scoring (2026-12-12, worksetup.py).
+                        _setup = {b.get("url"): (b.get("workplace_type") or "", b.get("work_setup"))
+                                  for b in batch_ if b.get("url") and b.get("work_setup") is not None}
                         for _j in scored_:
                             if _src.get(_j.get("url")):
                                 _j["source"] = _src[_j["url"]]
                             _orig = _full.get(_j.get("url")) or ""
                             if len(_orig) > len(_j.get("full_description") or ""):
                                 _j["full_description"] = _orig
+                            if _j.get("url") in _setup:
+                                _j["workplace_type"], _j["work_setup"] = _setup[_j["url"]]
                         return scored_
 
                     def _score_batch(batch_, profile_text_):
@@ -3668,6 +3691,11 @@ def run_job_search(user_id: int, by_user: bool = False):
                         print(f"[search] Web search: {len(_ws_queries)} queries → {len(_ws_raw)} raw results")
 
                         _ws_raw = jobtype.keep(_ws_raw, job_types)
+                        try:
+                            import worksetup as _ws_mod
+                            _ws_raw = _ws_mod.keep(_ws_raw, work_setups)
+                        except Exception as _wsw:
+                            print(f"[search] ERROR work setup filter (web search) failed, nothing filtered: {_wsw}")
                         # Pass web search results through the same AI scorer (not just blindly add them)
                         # - only those the user has not seen (searchcache, 2026-11-24).
                         _ws_raw, _ws_known, _ws_rej = searchcache.split_unscored(_ws_raw, existing_urls, _rejected)
@@ -4049,18 +4077,27 @@ def run_job_search(user_id: int, by_user: bool = False):
                                     _fb_signals, _fb_prof
                                 )
                                 j = textclean.clean_job(j)   # plain text, whatever HTML the source sent
+                                try:
+                                    import worksetup as _ws_mod
+                                    _wsj = j.get("work_setup")
+                                    if _wsj is None:
+                                        _wsj = _ws_mod.detect(j)
+                                    _wsp = _ws_mod.penalty({"work_setup": _wsj}, work_setups)
+                                except Exception as _wsi:
+                                    print(f"[run-search] WARNING work setup for a job: {_wsi}")
+                                    _wsj, _wsp = None, 0
                                 conn.execute(
                                     "INSERT OR IGNORE INTO jobs "
                                     "(user_id,title,company,location,url,description,why_relevant,source,"
                                     "found_date,match_score,candidate_score,status,url_verified,url_check_date,publish_date,full_description,"
-                                    "feedback_penalty,feedback_reason) "
-                                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,'new',?,?,?,?,?,?)",
+                                    "feedback_penalty,feedback_reason,work_setup,setup_penalty) "
+                                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,'new',?,?,?,?,?,?,?,?)",
                                     (user_id, j.get("job_title",""), j.get("company",""), j.get("location",""),
                                      _jurl, j.get("description",""), j.get("fit_reason",""), j.get("source",""),
                                      j.get("found_date",today), j.get("match_score",0), j.get("candidate_score",0),
                                      _url_ok.get(_jurl) if _jurl else None, _chk_date if _jurl else None,
                                      j.get("publish_date"), (j.get("full_description") or "")[:5000],
-                                     _fb_pen, _fb_rsn))
+                                     _fb_pen, _fb_rsn, _wsj, _wsp))
                                 inserted += 1
                                 new_jobs_info.append({"title":j.get("job_title",""),"company":j.get("company",""),"url":_jurl,"url_ok":_url_ok.get(_jurl) if _jurl else None})
                             except Exception as e: print(f"[run-search] insert error: {e}")
@@ -7203,6 +7240,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Effective rank: the score, less the learned feedback penalty,
                 # less links.LINK_PENALTY when no direct link was found (Step 1d).
                 "match":   "(COALESCE(match_score, -1) - COALESCE(feedback_penalty, 0) - "
+                           "COALESCE(setup_penalty, 0) - "
                            + _links_mod.LINK_PENALTY_SQL + ") DESC",
                 "company": "company ASC",
                 "date":    "found_date DESC",
@@ -7244,6 +7282,15 @@ class Handler(BaseHTTPRequestHandler):
                     _j["apply_route"] = _ae_route.apply_route(_j.get("url"))
                     # B1.3: a form system the extension fills (one-click with it installed).
                     _j["ext_system"] = _dev_route.is_ext_system(_j.get("url") or "")
+                    # Work setup for the card (2026-12-12): jobs saved before it was
+                    # stored get it from their text ('' = not stated).
+                    if _j.get("work_setup") is None:
+                        try:
+                            import worksetup as _ws_mod
+                            _j["work_setup"] = _ws_mod.detect(_j)
+                        except Exception as _wsl:
+                            print(f"[jobs] WARNING work setup label for job {_j.get('id')}: {_wsl}")
+                            _j["work_setup"] = ""
 
                 # ── Live feedback learning: recompute deterministic penalties so the
                 #    New/Approved tabs reflect the user's latest pass feedback on every
@@ -8927,6 +8974,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "job_types must be a list of: " + ", ".join(jobtype.ALL)}, 400)
                     return
                 kwargs["job_types"] = json.dumps(jobtype.clean(val))
+            if "work_setups" in data:
+                import worksetup as _ws_mod
+                val = data["work_setups"]
+                if not isinstance(val, list) or any(v not in _ws_mod.ALL for v in val):
+                    self.send_json({"error": "work_setups must be a list of: " + ", ".join(_ws_mod.ALL)}, 400)
+                    return
+                kwargs["work_setups"] = json.dumps(_ws_mod.clean(val))
             for field in ("salary_min", "salary_max", "experience_years"):
                 if field in data:
                     kwargs[field] = int(data[field])

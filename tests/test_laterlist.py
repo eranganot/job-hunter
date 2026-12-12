@@ -16,7 +16,7 @@ def _db():
     c.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, role TEXT, is_active INTEGER DEFAULT 1,"
               " delete_after TEXT, lifecycle_opt_out INTEGER DEFAULT 0, last_seen_at TEXT, created_date TEXT)")
     c.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, company TEXT, status TEXT,"
-              " match_score INTEGER, feedback_penalty INTEGER)")
+              " match_score INTEGER, feedback_penalty INTEGER, setup_penalty INTEGER)")
     c.execute("CREATE TABLE lifecycle_emails (user_id INTEGER, step TEXT, variant TEXT, sent_at TEXT, UNIQUE(user_id, step))")
     users = [(1, "Dana Levi", "dana@x", "user", 0, t(5)),      # away 5 days, 4 saved -> email
              (2, "Back", "back@x", "user", 0, t(1)),           # seen yesterday -> no

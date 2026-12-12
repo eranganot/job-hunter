@@ -15,6 +15,7 @@ export type ApiJob = {
   why_relevant?: string | null;
   source?: string | null;
   found_date?: string | null;
+  work_setup?: string | null;
   status: string;
   match_score?: number | null;
   candidate_score?: number | null;
@@ -83,6 +84,8 @@ export type UiJob = {
   extSystem: boolean;
   verified: boolean;
   timeAgo: string;
+  /** onsite | hybrid | remote, or "" when the posting does not say (worksetup.py). */
+  workSetup: string;
   status: string;
   applyStatus: string | null;
   /** screening | interviewing | offer | rejected, or "" */
@@ -132,6 +135,8 @@ export type Me = {
   onboarding_dismissed?: number | null;
   job_titles?: string | string[] | null;
   job_types?: string | string[] | null;
+  /** onsite / hybrid / remote chosen; [] = any (2026-12-12). */
+  work_setups?: string | string[] | null;
   keywords?: string | string[] | null;
   locations?: string | string[] | null;
   linkedin_url?: string | null;
@@ -472,6 +477,7 @@ export function toUiJob(j: ApiJob): UiJob {
     extSystem: !!j.ext_system,
     verified: j.url_verified === 1,
     timeAgo: timeAgo(j.found_date),
+    workSetup: j.work_setup || "",
     status: j.status,
     applyStatus: j.apply_status ?? null,
     stage: j.stage || "",

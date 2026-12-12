@@ -73,7 +73,8 @@ def postings(ats: str, ref: str, get=None) -> list:
         if ats == "comeet":
             out = [{"title": p["title"], "url": p["url"], "location": p.get("location") or "",
                     "description": p.get("description") or "",
-                    "employment_type": p.get("employment_type") or ""}
+                    "employment_type": p.get("employment_type") or "",
+                    "workplace_type": p.get("workplace_type") or ""}
                    for p in links.comeet_postings(ref)]
             answered = bool(out)          # comeet_postings returns [] on failure too: never cache that
         elif ats == "greenhouse":
@@ -187,6 +188,7 @@ def search(get_db, title_match, budget_s: float = 75.0, workers: int = 12, board
                                  "description": (p.get("description") or p["title"])[:300],
                                  "full_description": p.get("description") or p["title"],
                                  "employment_type": p.get("employment_type") or "",
+                                 "workplace_type": p.get("workplace_type") or "",
                                  "source": "board-" + ats})
                     stats["by_ats"][ats] = stats["by_ats"].get(ats, 0) + 1
         stats["not_reached"] = len(pending)

@@ -1488,6 +1488,20 @@ def m0059_daily_letter_by_email(conn):
         "AND COALESCE(email, '') <> '')")
 
 
+def m0060_work_setup(conn):
+    """Work setup - on-site / hybrid / remote (owner, 2026-12-12, worksetup.py): the
+    user's choice ('[]' = any, where every existing user stays), each job's setup
+    ('' = not stated) and the rank points a job that states none loses when the
+    user did not pick on-site. Idempotent."""
+    if not _has_column(conn, "user_profiles", "work_setups"):
+        conn.execute("ALTER TABLE user_profiles ADD COLUMN work_setups TEXT DEFAULT '[]'")
+    if not _has_column(conn, "jobs", "work_setup"):
+        conn.execute("ALTER TABLE jobs ADD COLUMN work_setup TEXT")
+    if not _has_column(conn, "jobs", "setup_penalty"):
+        conn.execute("ALTER TABLE jobs ADD COLUMN setup_penalty INTEGER DEFAULT 0")
+    conn.commit()
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1548,6 +1562,7 @@ MIGRATIONS = [
     (57, "trial_verdict_backfill",      m0057_trial_verdict_backfill),
     (58, "beta_searches_daily",         m0058_beta_searches_daily),
     (59, "daily_letter_by_email",       m0059_daily_letter_by_email),
+    (60, "work_setup",                  m0060_work_setup),
 ]
 
 

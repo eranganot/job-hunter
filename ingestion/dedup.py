@@ -249,6 +249,8 @@ class Deduplicator:
 
         if not canon.employment_type:
             canon.employment_type = next((m.employment_type for m in members if m.employment_type), None)
+        if not canon.workplace_type:
+            canon.workplace_type = next((m.workplace_type for m in members if m.workplace_type), None)
         canon.sources = provs
         canon.duplicate_count = len(members)
         canon.full_description = best_desc
