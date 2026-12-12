@@ -601,7 +601,7 @@ function SwipeCard({ job, direction, onApprove, onPass, onDefer }: any) {
           <div className="absolute inset-0 bg-black/20" />
           <div className="absolute bottom-4 left-5 right-5 flex items-center gap-3">
             <div className="w-14 h-14 bg-white rounded-2xl shadow-lg flex items-center justify-center shrink-0"><Building2 className="w-7 h-7 text-gray-700" /></div>
-            <div className="min-w-0"><h2 className="text-xl font-bold text-white truncate">{job.company}</h2><div className="flex items-center gap-2 text-white/90 text-sm mt-0.5"><MapPin className="w-4 h-4" /><span className="truncate">{(job.location || "").split(",")[0]}</span></div></div>
+            <div className="min-w-0"><h2 className="text-xl font-bold text-white truncate">{job.company}</h2><div className="flex items-center gap-2 text-white/90 text-sm mt-0.5"><MapPin className="w-4 h-4" /><span className="truncate">{(job.location || "").split(",")[0]}</span><span aria-hidden="true">·</span><WorkSetupTag setup={job.workSetup} className="shrink-0" /></div></div>
           </div>
         </div>
         {/* Phone: title, scores, Noa's reason, the role. Desktop: title and scores beside
@@ -2136,7 +2136,7 @@ function JobCard({ job, onSelect, showStatus }: any) {
   return (
     <div className="flex items-center gap-3 p-3.5 bg-gray-800 rounded-xl border border-gray-700 active:border-indigo-500 cursor-pointer" onClick={() => onSelect(job)}>
       <div className="w-12 h-12 bg-gradient-to-br from-indigo-900/40 to-slate-800 rounded-xl flex items-center justify-center shrink-0"><Building2 className="w-6 h-6 text-indigo-400" /></div>
-      <div className="flex-1 min-w-0"><h4 className="font-semibold text-white truncate">{job.title}</h4><p className="text-sm text-gray-400 truncate">{job.company}</p><div className="flex items-center gap-3 mt-0.5">{job.location && <div className="flex items-center gap-1 text-xs text-gray-400"><MapPin className="w-3 h-3" /><span>{job.location.split(",")[0]}</span></div>}{job.timeAgo && <div className="flex items-center gap-1 text-xs text-gray-400"><Clock className="w-3 h-3" /><span>{job.timeAgo}</span></div>}</div></div>
+      <div className="flex-1 min-w-0"><h4 className="font-semibold text-white truncate">{job.title}</h4><p className="text-sm text-gray-400 truncate">{job.company}</p><div className="flex items-center gap-3 mt-0.5">{job.location && <div className="flex items-center gap-1 text-xs text-gray-400"><MapPin className="w-3 h-3" /><span>{job.location.split(",")[0]}</span></div>}<WorkSetupTag setup={job.workSetup} className="text-xs text-gray-400" />{job.timeAgo && <div className="flex items-center gap-1 text-xs text-gray-400"><Clock className="w-3 h-3" /><span>{job.timeAgo}</span></div>}</div></div>
       <div className="flex items-center gap-2 shrink-0"><div className="text-right"><div className="text-base font-bold text-indigo-400">{job.matchScore === null ? "—" : `${job.matchScore}%`}</div><div className="text-[10px] text-gray-400">match</div></div>{showStatus && job.applyStatus && <StatusPill s={job.applyStatus} />}</div>
     </div>
   );
@@ -2338,7 +2338,7 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me }: { job: UiJob; on
       <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} onClick={(e) => e.stopPropagation()} className="bg-gray-900 rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-2xl lg:max-w-[92vw] 2xl:max-w-[1600px] w-full max-h-[88vh] sm:max-h-[94vh] overflow-y-auto no-scrollbar border border-gray-700">
         <div className="sticky top-0 bg-gray-900 border-b border-gray-700 p-5 flex items-center justify-between z-10"><h2 className="text-lg font-bold text-white">Job Details</h2><button onClick={onClose} className="p-2 active:bg-gray-800 rounded-xl"><X className="w-5 h-5 text-gray-400" /></button></div>
         <div className="p-5 space-y-5">
-          <div className="flex items-start gap-4"><div className="w-16 h-16 bg-gradient-to-br from-indigo-900/40 to-slate-800 rounded-2xl flex items-center justify-center shrink-0"><Building2 className="w-8 h-8 text-indigo-400" /></div><div className="flex-1 min-w-0"><h3 className="text-xl font-bold text-white mb-0.5">{job.title}</h3><p className="text-lg text-indigo-400 font-semibold mb-1">{job.company}</p><div className="flex items-center gap-4 text-gray-400 flex-wrap">{job.location && <div className="flex items-center gap-1"><MapPin className="w-4 h-4" /><span className="text-sm">{job.location}</span></div>}{job.timeAgo && <div className="flex items-center gap-1"><Clock className="w-4 h-4" /><span className="text-sm">{job.timeAgo}</span></div>}</div></div></div>
+          <div className="flex items-start gap-4"><div className="w-16 h-16 bg-gradient-to-br from-indigo-900/40 to-slate-800 rounded-2xl flex items-center justify-center shrink-0"><Building2 className="w-8 h-8 text-indigo-400" /></div><div className="flex-1 min-w-0"><h3 className="text-xl font-bold text-white mb-0.5">{job.title}</h3><p className="text-lg text-indigo-400 font-semibold mb-1">{job.company}</p><div className="flex items-center gap-4 text-gray-400 flex-wrap">{job.location && <div className="flex items-center gap-1"><MapPin className="w-4 h-4" /><span className="text-sm">{job.location}</span></div>}<WorkSetupTag setup={job.workSetup} className="text-sm" />{job.timeAgo && <div className="flex items-center gap-1"><Clock className="w-4 h-4" /><span className="text-sm">{job.timeAgo}</span></div>}</div></div></div>
           <div className="grid grid-cols-2 gap-3"><div className="bg-gradient-to-br from-blue-900/20 to-indigo-900/20 rounded-xl p-4 border border-blue-800/50"><div className="text-sm text-gray-400 mb-1">Match Score</div><div className="text-2xl font-bold text-blue-400">{job.matchScore === null ? "—" : `${job.matchScore}%`}</div></div><div className="bg-gradient-to-br from-green-900/20 to-emerald-900/20 rounded-xl p-4 border border-green-800/50"><div className="text-sm text-gray-400 mb-1">Your Strength</div><div className="text-2xl font-bold text-green-400">{job.candidateScore === null ? "—" : `${job.candidateScore}%`}</div></div></div>
           {job.whyFits && <div className="bg-brand-yellow/5 rounded-xl p-4 border border-brand-yellow/55"><h4 className="font-bold text-brand-yellow mb-1.5 flex items-center gap-2"><NoaAvatar size={24} />Why Noa picked this</h4><p className="text-gray-300 text-sm leading-relaxed">{job.whyFits}</p></div>}
           {job.description && <div><h4 className="font-semibold text-white mb-1.5">About the role</h4><p className="text-gray-400 text-sm leading-relaxed whitespace-pre-line">{job.description}</p></div>}
@@ -4261,12 +4261,47 @@ function JobTypePicker({ value, onChange, labelledBy, tone }: { value: string[];
   );
 }
 
+const WORK_SETUPS: [string, string][] = [["onsite", "On-site"], ["hybrid", "Hybrid"], ["remote", "Remote"]];
+/** Work setup (2026-12-12, worksetup.py). Jobs that say a setup you did not pick are
+ *  left out; jobs that say none stay, a little lower when on-site is not picked. */
+function WorkSetupPicker({ value, onChange, labelledBy }: { value: string[]; onChange: (v: string[]) => void; labelledBy: string }) {
+  const on = "bg-indigo-600 border-indigo-600 text-white";
+  const off = "bg-gray-800 border-gray-700 hover:bg-gray-700 text-gray-200";
+  return (
+    <div>
+      <div role="group" aria-labelledby={labelledBy} className="flex flex-wrap gap-2">
+        {WORK_SETUPS.map(([key, label]) => {
+          const sel = value.includes(key);
+          return (
+            <button key={key} type="button" aria-pressed={sel}
+              onClick={() => onChange(sel ? value.filter((v) => v !== key) : [...value, key])}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-1.5 ${sel ? on : off}`}>
+              {sel && <CheckCircle className="w-4 h-4" />}{label}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs mt-2 text-gray-400">
+        {value.length === 0 || value.length === WORK_SETUPS.length ? "Choose one or more. With none chosen, you get every setup." :
+          "Jobs that don't say how they're worked stay in, a little lower. Applies to new searches."}
+      </p>
+    </div>
+  );
+}
+
+/** "Hybrid" / "Remote" / "On-site" / "Setup not stated" on a job card. */
+function WorkSetupTag({ setup, className = "" }: { setup: string; className?: string }) {
+  const label = ({ onsite: "On-site", hybrid: "Hybrid", remote: "Remote" } as Record<string, string>)[setup] || "Setup not stated";
+  return <span className={`inline-flex items-center gap-1 ${className}`}><Building2 className="w-3.5 h-3.5" />{label}</span>;
+}
+
 function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () => void; initialTab?: SettingsTab }) {
   const parseTitles = (v: any): string[] => { if (!v) return []; if (Array.isArray(v)) return v; try { const a = JSON.parse(v); return Array.isArray(a) ? a : String(v).split(",").map((s) => s.trim()).filter(Boolean); } catch { return String(v).split(",").map((s) => s.trim()).filter(Boolean); } };
   const [titles, setTitles] = useState<string[]>(parseTitles(me.job_titles));
   const [keywords, setKeywords] = useState<string[]>(parseTitles(me.keywords));
   const [locations, setLocations] = useState<string[]>(parseTitles(me.locations));
   const [jobTypes, setJobTypes] = useState<string[]>(parseTitles(me.job_types));
+  const [workSetups, setWorkSetups] = useState<string[]>(parseTitles(me.work_setups));
   const [fullName, setFullName] = useState(me.name || "");
   const [linkedin, setLinkedin] = useState(me.linkedin_url || "");
   const [phone, setPhone] = useState(me.phone || "");
@@ -4342,7 +4377,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
   const save = async () => {
     setSaving(true); setSaved(false);
     try {
-      await api.saveProfile({ name: fullName, phone, linkedin_url: linkedin, job_titles: titles, keywords, locations, job_types: jobTypes,
+      await api.saveProfile({ name: fullName, phone, linkedin_url: linkedin, job_titles: titles, keywords, locations, job_types: jobTypes, work_setups: workSetups,
                               sponsorship_local: sponsorLocal, sponsorship_abroad: sponsorAbroad });
       await api.saveApplicationAnswers({
         salary_expectation_min: salaryMin.trim() ? Number(salaryMin.replace(/,/g, "")) : null,
@@ -4466,6 +4501,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Sparkles className="w-5 h-5 text-indigo-400" />Key Skills & Keywords</h3><TagInput value={keywords} onChange={setKeywords} noun="skill" example="experimentation" /></div>
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><MapPin className="w-5 h-5 text-indigo-400" />Preferred Locations</h3><TagInput englishOnly value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
           <div><h3 id="job-type-h" className="font-semibold text-white mb-3 flex items-center gap-2"><Clock className="w-5 h-5 text-indigo-400" />Job Type</h3><JobTypePicker labelledBy="job-type-h" value={jobTypes} onChange={setJobTypes} /></div>
+          <div><h3 id="work-setup-h" className="font-semibold text-white mb-3 flex items-center gap-2"><Building2 className="w-5 h-5 text-indigo-400" />Work Setup</h3><WorkSetupPicker labelledBy="work-setup-h" value={workSetups} onChange={setWorkSetups} /></div>
           </>)}
           {tab === "cv" && (<>
           <div>

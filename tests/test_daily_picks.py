@@ -351,3 +351,24 @@ def test_reserve_without_a_type_choice_releases_as_before(stack):
     _release(stack, uid)
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
     assert len(_release(stack, uid, now=tomorrow)) == 3
+
+
+def test_reserve_respects_the_work_setup_chosen_after_the_search(stack):
+    """2026-12-12: same rule as the job type - a reserve job that states a setup the
+    user no longer wants is not released; one that states none is."""
+    _c, uid = _fresh_user(stack, "dp-setup@example.test")
+    _search(stack, uid, list(range(60, 70)))
+    _release(stack, uid)
+    held = [i for i, st in _status(stack, uid).items() if st == entitlements.HELD]
+    db = stack["db"].get_db()
+    try:
+        db.execute("UPDATE jobs SET work_setup='onsite' WHERE id=?", (held[0],))
+        db.execute("UPDATE jobs SET work_setup='hybrid' WHERE id=?", (held[1],))
+        db.execute("UPDATE jobs SET work_setup='' WHERE id=?", (held[2],))
+        db.execute("UPDATE user_profiles SET work_setups=? WHERE user_id=?", (json.dumps(["hybrid", "remote"]), uid))
+        db.commit()
+    finally:
+        db.close()
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    released = {i for i, _u in _release(stack, uid, now=tomorrow)}
+    assert released == {held[1], held[2]}

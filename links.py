@@ -722,6 +722,7 @@ def comeet_postings(ref: str, fetch=None) -> list:
                     import descfill
                     out.append({"title": p["name"], "url": url, "location": loc, "ats": "comeet",
                                 "employment_type": p.get("employment_type") or "",
+                                "workplace_type": p.get("workplace_type") or "",
                                 "description": descfill.comeet_description(p)})
     except Exception as exc:
         print("[links] comeet %s: %s" % (ref, exc))
