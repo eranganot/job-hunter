@@ -102,3 +102,16 @@ def test_the_google_searches_gemini_ran_are_counted_in_the_ledger(g, monkeypatch
     gemini.generate(json.loads(json.dumps(BODY)), purpose="t", model="gemini-2.5-flash")
     assert g.rows[0][10] == 2 and g.rows[1][10] == 2
     assert gemini.search_queries_in(OK_PAYLOAD) == 0
+
+
+def test_health_says_how_many_grounded_calls_really_searched(g, monkeypatch):
+    searched = dict(OK_PAYLOAD)
+    searched["candidates"] = [{"content": {"parts": [{"text": "[]"}]},
+                               "groundingMetadata": {"webSearchQueries": ["a", "b"]}}]
+    body = dict(json.loads(json.dumps(BODY)), tools=[{"google_search": {}}])
+    _capture(monkeypatch, searched)
+    gemini.generate(json.loads(json.dumps(body)), purpose="web_search")
+    _capture(monkeypatch, OK_PAYLOAD)                     # answered from memory
+    gemini.generate(json.loads(json.dumps(body)), purpose="web_search")
+    gemini.generate(json.loads(json.dumps(BODY)), purpose="t")   # no search offered
+    assert g.usage()["grounding"] == {"calls": 2, "searched": 1, "queries": 2}

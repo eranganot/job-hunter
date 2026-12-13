@@ -200,3 +200,19 @@ def test_a_day_over_the_cost_alert_tells_the_owner_once(stack, monkeypatch):
         conn.execute("DELETE FROM llm_usage WHERE day=?", (opsalerts._today(),))
         conn.commit()
         conn.close()
+
+
+def test_monthly_services_alone_never_trip_the_cost_alert(stack, monkeypatch):
+    """Ads at ~$20 a day are in the total, not in the alert: they would fire it daily."""
+    monkeypatch.setenv("JH_COST_ALERT_USD_DAY", "5")
+    monkeypatch.setenv("JH_COST_ADS_USD_MONTH", "600")
+    conn = _conn(stack)
+    try:
+        day = opsalerts._today()
+        conn.execute("DELETE FROM app_flags WHERE key LIKE 'cost_day:%'")
+        conn.execute("DELETE FROM llm_usage WHERE day=?", (day,))
+        conn.commit()
+        assert not [k for k, _ in opsalerts.due(conn, {}) if k.startswith("cost_day:")]
+        assert "Cost today: $20.00" in opsalerts.evening_report(conn, _usage(10, 15000))
+    finally:
+        conn.close()

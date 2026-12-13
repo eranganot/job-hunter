@@ -89,6 +89,8 @@ _ALERTED: set = set()          # (day, scope) already alerted on, so one breach
 _SERVED: dict = {}             # (asked, served) -> calls today: what Google
                                # actually ran, from each response's modelVersion
 _SERVED_WARNED: set = set()    # (asked, served) pairs already reported
+_GROUNDED = {"calls": 0, "searched": 0, "queries": 0}   # today: calls sent with the
+                               # google_search tool, how many ran >= 1 Google query
 _PENDING: list = []            # rows the ledger could not write yet
 _MAX_PENDING = 500
 
@@ -232,6 +234,7 @@ def _roll_day_locked(day: str):
     _PER_USER = {}
     _LAST_SYNC = 0.0
     _SERVED.clear()
+    _GROUNDED.update({"calls": 0, "searched": 0, "queries": 0})
 
 
 def _sync_locked(day: str, force: bool = False):
@@ -278,7 +281,11 @@ def usage(user_id: int | None = None) -> dict:
                # What Google ran today, by what we asked for: {"asked -> served": calls}.
                # Equal names on both sides is the normal case; anything else is a
                # silent swap like the 2026-12-01 redirect.
-               "served": {"%s -> %s" % k: v for k, v in sorted(_SERVED.items())}}
+               "served": {"%s -> %s" % k: v for k, v in sorted(_SERVED.items())},
+               # Calls that offered Google Search and how many used it: a model
+               # that answers grounded prompts from memory runs 0 queries (and
+               # its links are invented) - visible here, not only on the bill.
+               "grounding": dict(_GROUNDED)}
         if user_id is not None:
             out["user"] = dict(_PER_USER.get(int(user_id), {"calls": 0, "tokens": 0}))
         return out
@@ -535,6 +542,11 @@ def _usage_from(result: dict) -> tuple:
     return int(p or 0), int(o or 0), int(t or 0)
 
 
+def _offers_search(body) -> bool:
+    tools = body.get("tools") if isinstance(body, dict) else None
+    return any(isinstance(t, dict) and ("google_search" in t or "googleSearch" in t) for t in (tools or []))
+
+
 def search_queries_in(result: dict) -> int:
     """Google Search queries Gemini ran for this response (grounding).
 
@@ -657,8 +669,14 @@ def generate(body, *, purpose: str, user_id: int | None = None,
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
             p, o, t = _usage_from(result)
+            nq = search_queries_in(result)
+            if _offers_search(body):
+                with _LOCK:
+                    _GROUNDED["calls"] += 1
+                    _GROUNDED["searched"] += 1 if nq else 0
+                    _GROUNDED["queries"] += nq
             _record(user_id, purpose, _served_model(result, model), p, o, t, ok=True,
-                    latency_s=time.time() - _t0, search_queries=search_queries_in(result))
+                    latency_s=time.time() - _t0, search_queries=nq)
             return result
         except urllib.error.HTTPError as e:
             last = e
