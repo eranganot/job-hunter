@@ -107,17 +107,51 @@ def service_month_usd(key):
     return _month_env("JH_COST_%s_USD_MONTH" % key.upper())
 
 
-def services(days, env=None):
-    """Every service billed by the month, spread over `days`."""
+def _live(key, env, since_day, until):
+    """(usd, note) from the service's own API for the window, or (None, why)."""
+    if since_day is None or until is None:
+        return None, ""
+    try:
+        import livecosts
+    except ImportError as exc:
+        return None, str(exc)
+    start = datetime.strptime(since_day, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    if key == "railway" and livecosts.railway_configured(env):
+        usd = livecosts.railway_usd(start, until, env)
+        return usd, "" if usd is not None else (livecosts.last_error("railway") or "no answer")
+    if key == "ads" and livecosts.meta_configured(env):
+        got = livecosts.meta_spend_by_day(since_day, until.strftime("%Y-%m-%d"), env)
+        if got is None:
+            return None, livecosts.last_error("meta") or "no answer"
+        note = "" if got["currency"].upper() == "USD" else "%s %.2f at the %s" % (
+            got["currency"], got["native_total"], got.get("fx") or "converted")
+        return round(sum(got["days"].values()), 2), note
+    return None, ""
+
+
+def services(days, env=None, since_day=None, until=None):
+    """Every service billed by the month, for the window.
+
+    Railway and Meta ads are read live from their own APIs when configured
+    (livecosts.py) - the real usage cost of the window. Otherwise, or when the
+    API does not answer, the typed-in monthly figure spread over `days`.
+    """
     env = os.environ if env is None else env
     out = []
     for key, label, required in SERVICES:
         month = service_month_usd(key)
         need = bool(required(env))
+        live_usd, note = _live(key, env, since_day, until) if key in ("railway", "ads") else (None, "")
+        if live_usd is not None:
+            out.append({"key": key, "label": label, "set": True, "required": need, "live": True,
+                        "month_usd": month, "usd": round(live_usd, 2), "note": note,
+                        "env": "JH_COST_%s_USD_MONTH" % key.upper()})
+            continue
         if month is None and not need:
             continue
-        out.append({"key": key, "label": label, "set": month is not None, "required": need,
+        out.append({"key": key, "label": label, "set": month is not None, "required": need, "live": False,
                     "month_usd": month, "usd": round(month * days / 30.0, 2) if month is not None else None,
+                    "note": ("live read failed (%s); monthly figure used" % note) if note else "",
                     "env": "JH_COST_%s_USD_MONTH" % key.upper()})
     return out
 
@@ -197,7 +231,7 @@ def report(conn, days=30, now=None, test_user_ids=(), paid_sources=None):
     gem["usd"] = round(gem["usd"], 2)
     gem["test_account_usd"] = round(gem["test_account_usd"], 2)
 
-    svc = services(days)
+    svc = services(days, since_day=since_day, until=now)
     month = hosting_month_usd()
     hosting = {"set": month is not None, "month_usd": month,
                "usd": round(month * days / 30.0, 2) if month is not None else None}
@@ -250,7 +284,9 @@ def day_cost(conn, day, env=None):
         gem += gemini_usd(r["p"], r["t"], r["model"])
     by_day = grounding_by_day(conn, day[:8] + "01", until_day=day) or {}
     g_usd, g_q = grounding_usd(by_day, day)
-    svc = services(1, env)
+    import livecosts
+    start, end = livecosts.day_bounds(day)
+    svc = services(1, env, since_day=day, until=end)
     s_usd = round(sum(x["usd"] or 0.0 for x in svc), 2)
     return {"usd": round(gem + g_usd + s_usd, 2), "gemini_usd": round(gem, 2), "grounding_usd": g_usd,
             "queries": g_q, "services_usd": s_usd,
