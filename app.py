@@ -10311,6 +10311,53 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(_out)
             return
 
+        # Clear a user's review list down to recent finds (owner, 2026-12-13: Shay came
+        # back to a list of jobs months old). Every 'new' job found before the cut-off
+        # becomes a system pass - the user's own passes and Noa's learning are untouched
+        # (both read rejected_by='user') - and carries a marker, so it can be undone:
+        #   UPDATE jobs SET status='new', rejected_by=NULL WHERE notes LIKE '%[admin: cleared old new]%'
+        # dry_run=true counts without changing anything.
+        if path == "/api/admin/clear-old-new":
+            if not user or user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            payload = self.read_json()
+            try:
+                _uid = int(payload.get("user_id"))
+                _days = int(payload.get("days", 7))
+            except (TypeError, ValueError):
+                self.send_json({"error": "user_id (and days) must be numbers"}, 400)
+                return
+            if _days < 1:
+                self.send_json({"error": "days must be at least 1"}, 400)
+                return
+            _cut = (datetime.now() - timedelta(days=_days)).strftime("%Y-%m-%d")
+            _old = "user_id=? AND status='new' AND (found_date IS NULL OR found_date < ?)"
+            conn = database.get_db()
+            try:
+                if conn.execute("SELECT 1 FROM users WHERE id=?", (_uid,)).fetchone() is None:
+                    self.send_json({"error": "No such user"}, 404)
+                    return
+                _would = conn.execute("SELECT COUNT(*) FROM jobs WHERE " + _old, (_uid, _cut)).fetchone()[0]
+                _keep = conn.execute("SELECT COUNT(*) FROM jobs WHERE user_id=? AND status='new' "
+                                     "AND found_date >= ?", (_uid, _cut)).fetchone()[0]
+                _cleared = 0
+                if not payload.get("dry_run"):
+                    _cleared = conn.execute(
+                        "UPDATE jobs SET status='rejected', rejected_by='system', "
+                        "notes=COALESCE(notes,'') || ' [admin: cleared old new]' WHERE " + _old,
+                        (_uid, _cut)).rowcount
+                    conn.commit()
+            finally:
+                conn.close()
+            if not payload.get("dry_run"):
+                database.log_activity(user["id"], "admin_clear_old_new",
+                                      f"User {_uid}: {_cleared} new job(s) found before {_cut} cleared, {_keep} kept")
+                print(f"[admin] clear-old-new user {_uid}: {_cleared} cleared, {_keep} kept (cut {_cut})")
+            self.send_json({"user_id": _uid, "cut_off": _cut, "dry_run": bool(payload.get("dry_run")),
+                            "old": _would, "cleared": _cleared, "kept": _keep})
+            return
+
         if path == "/api/admin/clear-attempted":
             if not user or user.get("role") != "admin":
                 self.send_json({"error": "Forbidden"}, 403)
