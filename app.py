@@ -5768,6 +5768,25 @@ class _BodyTooLarge(Exception):
 GENERIC_500 = "Something went wrong on our side. Please try again."
 
 
+def _content_disposition(disposition, name, fallback):
+    """
+    A Content-Disposition header that survives any file name (RFC 6266 / 5987).
+    http.server writes headers as Latin-1, so a raw Hebrew name raised
+    UnicodeEncodeError mid-response (Sentry JOB-HUNTER-1T, 2026-12-13). The
+    real name goes, percent-encoded UTF-8, in filename*=; filename= carries an
+    ASCII-only fallback for clients that ignore filename*.
+    """
+    from urllib.parse import quote as _q
+    name = os.path.basename(str(name or "")).replace("\r", " ").replace("\n", " ").strip() or fallback
+    ascii_name = "".join(c for c in name if 32 <= ord(c) < 127 and c not in '"\\').strip()
+    stem, dot, ext = ascii_name.rpartition(".")
+    if not ascii_name or (dot and not stem.strip(" ._-")):
+        ascii_name = fallback
+    if ascii_name == name:
+        return '%s; filename="%s"' % (disposition, name)
+    return "%s; filename=\"%s\"; filename*=UTF-8''%s" % (disposition, ascii_name, _q(name, safe=""))
+
+
 class Handler(BaseHTTPRequestHandler):
 
     # BaseHTTPRequestHandler's own access line, superseded by the one log.end()
@@ -7087,7 +7106,7 @@ class Handler(BaseHTTPRequestHandler):
             _disp = "attachment" if qs.get("download", ["0"])[0] == "1" else "inline"
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Disposition", f'{_disp}; filename="{_fname}"')
+            self.send_header("Content-Disposition", _content_disposition(_disp, _fname, "cv.pdf"))
             self.send_header("Content-Length", str(len(_data)))
             self.send_header("Cache-Control", "private, no-cache")
             self.end_headers()
