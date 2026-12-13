@@ -123,13 +123,15 @@ def services(days, env=None):
 
 
 def grounding_by_day(conn, since_day, until_day=None):
-    """{day: search queries}, or None when the ledger predates the column."""
-    try:
-        rows = conn.execute(
-            "SELECT day, COALESCE(SUM(search_queries),0) AS q FROM llm_usage WHERE day >= ? "
-            "GROUP BY day ORDER BY day", (since_day,)).fetchall()
-    except Exception:
+    """{day: search queries}, or None when the ledger predates the column
+    (migration 61) - checked first, because a failed SELECT would abort a
+    Postgres transaction."""
+    import migrations
+    if not migrations._has_column(conn, "llm_usage", "search_queries"):
         return None
+    rows = conn.execute(
+        "SELECT day, COALESCE(SUM(search_queries),0) AS q FROM llm_usage WHERE day >= ? "
+        "GROUP BY day ORDER BY day", (since_day,)).fetchall()
     return {r["day"]: int(r["q"]) for r in rows if not until_day or r["day"] <= until_day}
 
 
