@@ -33,11 +33,14 @@ from datetime import datetime, timedelta, timezone
 # USD per 1M tokens: (input, output incl. thinking). Google AI Studio paid
 # tier list prices, checked 2026-11-16 (ai.google.dev/gemini-api/docs/pricing).
 PRICES = {
+    # Read off the owner's Google bill (Dec 2026, SKUs "gemini 3.5 flash lite
+    # text" in/out): $0.30 / $2.50 - the same as 2.5 Flash.
+    "gemini-3.5-flash-lite": (0.30, 2.50),
     "gemini-2.5-flash": (0.30, 2.50),
     "gemini-2.5-flash-lite": (0.10, 0.40),
     "gemini-2.5-pro": (1.25, 10.00),
 }
-FALLBACK = "gemini-2.5-flash"
+FALLBACK = "gemini-3.5-flash-lite"
 DECISIONS = ("job_approved", "job_rejected", "bulk_approve", "bulk_reject")
 
 
