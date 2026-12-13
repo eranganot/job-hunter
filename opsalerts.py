@@ -5,7 +5,8 @@ or once ever for a milestone), remembered in app_flags:
   - AI calls today reach 50% / 80% of JH_LLM_GLOBAL_CALLS (the hard stop
     itself already alerts, in gemini.py) - the early warning;
   - real users reach 50: time to move Resend off the free plan (100 a day);
-  - emails sent today reach 80 of Resend's 100 a day;
+  - emails sent today reach 80 of Resend's 100 a day (free plan only: skipped
+    once Resend's own headers show the account has no daily cap);
   - the sign-up brake turned someone away today.
 Nothing here can fail a request or the scheduler: every check logs and moves on.
 """
@@ -41,6 +42,33 @@ def count_email(conn):
     conn.execute("INSERT OR REPLACE INTO app_flags (key, value) VALUES (?, ?)", (key, str(n)))
     conn.commit()
     return n
+
+
+def note_quota(conn, headers):
+    """Remember what Resend said about the daily quota on today's last send.
+    Resend sends `x-resend-daily-quota` (emails used today) ONLY to free-plan
+    accounts (docs, api-reference/rate-limit), so a send whose headers lack it
+    means the account has no daily cap. Stored per UTC day: the number, or
+    "none" for a paid plan. No headers at all (an older SDK) stores nothing."""
+    h = {str(k).lower(): v for k, v in (headers or {}).items()}
+    if not h:
+        return None
+    v = str(h.get("x-resend-daily-quota") or "").strip()
+    val = v if v.isdigit() else "none"
+    conn.execute("INSERT OR REPLACE INTO app_flags (key, value) VALUES (?, ?)",
+                 ("resend_daily_quota:" + _today(), val))
+    conn.commit()
+    return val
+
+
+def resend_daily_quota(conn):
+    """Today's signal: an int (free plan, used today), "none" (paid, no daily
+    cap) or None (no send has reported headers yet today)."""
+    row = conn.execute("SELECT value FROM app_flags WHERE key=?",
+                       ("resend_daily_quota:" + _today(),)).fetchone()
+    if not row:
+        return None
+    return int(row[0]) if str(row[0]).isdigit() else "none"
 
 
 def emails_today(conn):
@@ -79,13 +107,16 @@ def due(conn, ai_usage):
                             "At 100%% every search stops until midnight UTC. To raise it: Railway -> web -> "
                             "Variables -> JH_LLM_GLOBAL_CALLS." % (calls * 100 // cap, f"{calls:,}", f"{cap:,}",
                                                                    tokens * USD_PER_M_TOKENS / 1e6)))
+    quota = resend_daily_quota(conn)
+    paid = quota == "none"          # Resend itself says: no daily cap on this account
     n = real_users(conn)
-    if n >= USERS_MILESTONE and not _seen(conn, "users_%d" % USERS_MILESTONE):
+    if not paid and n >= USERS_MILESTONE and not _seen(conn, "users_%d" % USERS_MILESTONE):
         out.append(("users_%d" % USERS_MILESTONE,
                     "Job Hunter has %d users. Time to move Resend off the free plan (100 emails a day): "
                     "resend.com -> Settings -> Billing -> Pro." % n))
-    sent = emails_today(conn)
-    if sent >= EMAILS_WARN and not _seen(conn, "emails_%d:%s" % (EMAILS_WARN, day)):
+    # Resend's own count includes received mail; ours counts only what the app sent.
+    sent = max(emails_today(conn), quota if isinstance(quota, int) else 0)
+    if not paid and sent >= EMAILS_WARN and not _seen(conn, "emails_%d:%s" % (EMAILS_WARN, day)):
         out.append(("emails_%d:%s" % (EMAILS_WARN, day),
                     "%d emails sent today; Resend's free plan stops at 100 a day. "
                     "Upgrade: resend.com -> Settings -> Billing -> Pro." % sent))
