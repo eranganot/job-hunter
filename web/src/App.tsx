@@ -749,27 +749,18 @@ function RunningCostCard({ c }: { c: any }) {
         <p className="text-xs text-amber-300 mb-2">Not complete: {c.missing.join(", ")} not set yet, so not in the total. Railway → web → Variables, the JH_COST_…_USD_MONTH names below.</p>
       ) : null}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-        <div className="bg-gray-800 rounded-xl border border-indigo-500/40 py-3 text-center">
-          <div className="text-xl font-bold text-white">{usd(c.per_active_user_usd)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Per active user</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center"
-          title={`The ${c.days} days' cost divided by active user-days (${c.active_user_days ?? 0}): a person who approved or passed on a job counts once for each day they did.`}>
-          <div className="text-xl font-bold text-white">{c.per_active_user_day_usd == null ? "–" : "$" + Number(c.per_active_user_day_usd).toFixed(c.per_active_user_day_usd < 1 ? 3 : 2)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Per active user per day</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center">
-          <div className="text-xl font-bold text-white">{usd(c.total_usd)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Total, {c.days} days</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center">
-          <div className="text-xl font-bold text-white">{c.active_users ?? 0}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Active users</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center">
-          <div className="text-xl font-bold text-white">{usd(g.usd)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Gemini</div>
-        </div>
+        {([
+          [usd(c.per_active_user_usd), "Per active user", `Total cost of the ${c.days} days (${usd(c.total_usd)}) divided by the active users in them (${c.active_users ?? 0}). An active user approved or passed on at least one job.`],
+          [c.per_active_user_day_usd == null ? "–" : "$" + Number(c.per_active_user_day_usd).toFixed(c.per_active_user_day_usd < 1 ? 3 : 2), "Per active user per day", `Total cost of the ${c.days} days divided by active user-days (${c.active_user_days ?? 0}): each person counts once for every day they approved or passed on a job. What one engaged day of one user costs.`],
+          [usd(c.total_usd), `Total, ${c.days} days`, "Everything the app cost in the window: Gemini (tokens + Google searches), Railway and Meta ads read live, the monthly services typed in Railway, paid job sources past their free allowance. The lines below break it down."],
+          [String(c.active_users ?? 0), "Active users", `People who approved or passed on at least one job in the ${c.days} days (you included; the test account never).`],
+          [usd(g.usd), "Gemini", "All Gemini calls at Google's list price for the model Google ran, plus the Google searches Gemini ran (5,000 free a month, then $14 per 1,000; counted since 13 Dec 2026)."],
+        ] as [string, string, string][]).map(([v, label, help], i) => (
+          <div key={label} className={`bg-gray-800 rounded-xl border py-3 text-center ${i === 0 ? "border-indigo-500/40" : "border-gray-700"}`}>
+            <div className="text-xl font-bold text-white">{v}</div>
+            <div className="text-xs text-gray-400 mt-0.5 flex items-center justify-center gap-1">{label} <InfoTip text={help} /></div>
+          </div>
+        ))}
       </div>
       <ul className="text-xs text-gray-400 mt-2 space-y-0.5">
         <li>From {from} to today. Active = approved or passed on at least one job in that time ({c.active_admins ? "including you" : "not counting you"}; the test account never counts).</li>
@@ -786,17 +777,34 @@ function RunningCostCard({ c }: { c: any }) {
 
 /** The launch numbers (kpis.py): last 7 days, with the 7 days before. */
 const KPI_ROWS: [string, string, string, string][] = [
-  ["active_applicants", "Active applicants", "", "Sent at least one real application. The one to steer by."],
-  ["product_fit", "Product fit", "%", "Of activated users who answered on day 14 or 30, the share who'd be very disappointed without Job Hunter. Fit = 40% or more. All answers so far, latest per person."],
-  ["first_applications", "First applications", "", "People who sent their first real application; median days from sign-up below."],
-  ["new_matches_per_day", "New matches a day", "", "Average matches a search found per person per day, before the 7-a-day cap holds any back."],
-  ["weekly_active_swipers", "Active swipers", "", "Approved or passed on at least one job."],
-  ["approve_rate", "Approve rate", "%", "Approved of swiped, averaged over people who swiped."],
-  ["applied_rate", "Applied rate", "%", "Real applications of approved; marking applied in bulk is not counted."],
-  ["activation_48h", "Activation in 48h", "%", "Sign-ups who approved a job within 48 hours (sign-ups at least 2 days old)."],
-  ["time_to_first_picks", "Time to first picks", " min", "Median minutes from sign-up to the first search finishing."],
-  ["day7_return", "Day-7 return", "%", "Of the sign-ups 8 to 15 days ago, swiped again 6 to 8 days after signing up."],
+  ["active_applicants", "Weekly Active Applicants", "", "How many people sent at least one real application in the last 7 days (the apply engine sent it, or they marked that one job applied; bulk clean-up doesn't count). The number to steer by: people getting real value."],
+  ["product_fit", "Product fit", "%", "Of activated users asked on day 14 or 30 \"If Job Hunter disappeared tomorrow?\", the share answering \"I'd really miss it\" (Sean Ellis test). Fit = 40%+. All answers so far, latest per person; \"stopped using it\" is left out."],
+  ["first_applications", "First applications", "", "How many people sent their FIRST real application in the last 7 days (higher is better: more people reached the core value). Below: the median days from sign-up to that first application (lower is better: they got there faster)."],
+  ["new_matches_per_day", "New matches a day", "", "Jobs the searches found per person per day (average over person-days with at least one), before the 7-a-day cap holds any back. Below: the share of those days under 7 - supply too thin."],
+  ["weekly_active_swipers", "Active swipers", "", "People who approved or passed on at least one job in the last 7 days. Measures engagement with the picks."],
+  ["approve_rate", "Approve rate", "%", "For each person who swiped in the last 7 days: approved / (approved + passed); then the average of those people. Measures how relevant the picks feel."],
+  ["applied_rate", "Applied rate", "%", "For each person who approved in the last 7 days: real applications / approved (capped at 100%); then the average. Measures how much approving turns into applying."],
+  ["activation_48h", "Activation in 48h", "%", "Of the people who signed up in the last 7 days and are at least 48 hours old: the share who approved a first job within 48 hours of signing up."],
+  ["time_to_first_picks", "Time to first picks", " min", "Median minutes from sign-up to the end of the user's first search, for sign-ups in the last 7 days. Lower is better."],
+  ["day7_return", "Day-7 return", "%", "Of the people who signed up 8-15 days ago: the share who swiped again 6 to 8 days after signing up. Early retention."],
 ];
+
+/** A small (i) that shows a definition on hover, or on tap on a phone. */
+function InfoTip({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative inline-flex align-middle" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" aria-label="What this means" onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        className="text-gray-400 hover:text-gray-200 focus:outline-none"><Info className="w-3.5 h-3.5" /></button>
+      {open && (
+        <span role="tooltip" className="absolute z-20 left-1/2 -translate-x-1/2 top-5 w-64 rounded-lg border border-gray-600 bg-gray-900 p-2.5 text-xs font-normal leading-snug text-gray-200 shadow-xl text-left">
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function KpiCard({ k }: { k: any }) {
   if (!k) return <p className="text-sm text-gray-400">Loading the launch numbers…</p>;
   const show = (v: any, unit: string) => v == null ? "–" : `${v}${unit}`;
@@ -808,8 +816,8 @@ function KpiCard({ k }: { k: any }) {
           const r = k.kpis?.[key] || {};
           const up = r.value != null && r.prev != null ? (r.value > r.prev ? "▲" : r.value < r.prev ? "▼" : "") : "";
           return (
-            <div key={key} title={help} className={`bg-gray-800 rounded-xl border py-3 px-3 ${i === 0 ? "border-indigo-500/50" : "border-gray-700"}`}>
-              <div className="text-xs text-gray-400">{label}</div>
+            <div key={key} className={`bg-gray-800 rounded-xl border py-3 px-3 ${i === 0 ? "border-indigo-500/50" : "border-gray-700"}`}>
+              <div className="text-xs text-gray-400 flex items-center gap-1">{label} <InfoTip text={help} /></div>
               <div className="text-xl font-bold text-white mt-0.5">{show(r.value, unit)}</div>
               <div className="text-xs text-gray-400 mt-0.5">
                 {up && <span className={key === "time_to_first_picks" ? (up === "▲" ? "text-red-400" : "text-green-400") : (up === "▲" ? "text-green-400" : "text-red-400")}>{up} </span>}
@@ -822,7 +830,7 @@ function KpiCard({ k }: { k: any }) {
           );
         })}
       </div>
-      <p className="text-xs text-gray-400 mt-2">Hover a number for its definition. People only: not admins, not the test account. "–" = nobody to count yet.</p>
+      <p className="text-xs text-gray-400 mt-2">(i) on each number explains it. "Last 7 days" = the 7 days up to now; "before" = the 7 days before that. People only: not admins, not the test account. "–" = nobody to count yet.</p>
     </div>
   );
 }
