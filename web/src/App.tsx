@@ -769,9 +769,9 @@ function RunningCostCard({ c }: { c: any }) {
 
 /** The launch numbers (kpis.py): last 7 days, with the 7 days before. */
 const KPI_ROWS: [string, string, string, string][] = [
-  ["active_applicants", "Active applicants", "", "How many people sent at least one real application in the last 7 days (the apply engine sent it, or they marked that one job applied; bulk clean-up doesn't count). The number to steer by: people getting real value."],
+  ["active_applicants", "Weekly Active Applicants", "", "How many people sent at least one real application in the last 7 days (the apply engine sent it, or they marked that one job applied; bulk clean-up doesn't count). The number to steer by: people getting real value."],
   ["product_fit", "Product fit", "%", "Of activated users asked on day 14 or 30 \"If Job Hunter disappeared tomorrow?\", the share answering \"I'd really miss it\" (Sean Ellis test). Fit = 40%+. All answers so far, latest per person; \"stopped using it\" is left out."],
-  ["first_applications", "First applications", "", "People whose first-ever real application was in the last 7 days. Below: the median days from their sign-up to it. Measures how fast new users reach the core value."],
+  ["first_applications", "First applications", "", "How many people sent their FIRST real application in the last 7 days (higher is better: more people reached the core value). Below: the median days from sign-up to that first application (lower is better: they got there faster)."],
   ["new_matches_per_day", "New matches a day", "", "Jobs the searches found per person per day (average over person-days with at least one), before the 7-a-day cap holds any back. Below: the share of those days under 7 - supply too thin."],
   ["weekly_active_swipers", "Active swipers", "", "People who approved or passed on at least one job in the last 7 days. Measures engagement with the picks."],
   ["approve_rate", "Approve rate", "%", "For each person who swiped in the last 7 days: approved / (approved + passed); then the average of those people. Measures how relevant the picks feel."],
