@@ -3361,6 +3361,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                         # Work setup worked out before scoring (2026-12-12, worksetup.py).
                         _setup = {b.get("url"): (b.get("workplace_type") or "", b.get("work_setup"))
                                   for b in batch_ if b.get("url") and b.get("work_setup") is not None}
+                        # The location the job came in with, not the scorer's copy (2026-12-13).
+                        _locs_in = {b.get("url"): (b.get("location") or "") for b in batch_ if b.get("url")}
                         for _j in scored_:
                             if _src.get(_j.get("url")):
                                 _j["source"] = _src[_j["url"]]
@@ -3369,6 +3371,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                                 _j["full_description"] = _orig
                             if _j.get("url") in _setup:
                                 _j["workplace_type"], _j["work_setup"] = _setup[_j["url"]]
+                            if _j.get("url") in _locs_in and _locs_in[_j["url"]]:
+                                _j["location"] = _locs_in[_j["url"]]
                         return scored_
 
                     def _score_batch(batch_, profile_text_):
@@ -3701,6 +3705,18 @@ def run_job_search(user_id: int, by_user: bool = False):
                         _ws_raw, _ws_known, _ws_rej = searchcache.split_unscored(_ws_raw, existing_urls, _rejected)
                         if _ws_known or _ws_rej:
                             print(f"[search] Web search: {_ws_known + _ws_rej} result(s) already seen, not scored again")
+                        # The posting's own location, not the model's (webverify.py, 2026-12-13):
+                        # a Barcelona job came back as "Tel Aviv, Israel" because the query
+                        # asked for Tel Aviv. Then the same location gate as every other source.
+                        try:
+                            import webverify as _wv
+                            import boardsearch as _bs_wv
+                            _ws_raw, _wv_st = _wv.verify(_ws_raw, _bs_wv._get, locs_)
+                            if _wv_st["asked"]:
+                                print(f"[search] Web search locations: {_wv_st['asked']} read from the posting, "
+                                      f"{_wv_st['corrected']} corrected, {_wv_st['dropped']} outside the user's area")
+                        except Exception as _wv_err:
+                            print(f"[search] ERROR web search location check failed, model locations kept: {_wv_err}")
                         if _ws_raw:
                             # Normalise field names to match what _score_batch expects
                             for _wsj in _ws_raw:
