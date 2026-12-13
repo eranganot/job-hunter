@@ -768,7 +768,7 @@ function RunningCostCard({ c }: { c: any }) {
         <li>Gemini: {usd(g.tokens_usd ?? g.usd)} for {(g.calls || 0).toLocaleString()} calls at Google's list price{g.test_account_usd ? `, of which ${usd(g.test_account_usd)} the test account` : ""}{g.by_purpose?.length ? ". Most of it: " + g.by_purpose.slice(0, 3).map((b: any) => `${PURPOSE[b.purpose] || b.purpose} ${usd(b.usd)}`).join(", ") : ""}.{g.unpriced?.length ? ` Priced as Flash-Lite, no rate on file: ${g.unpriced.join(", ")}.` : ""}</li>
         <li>Google searches run by Gemini: {usd(gr.usd)} for {(gr.queries || 0).toLocaleString()} queries ({(gr.free_month || 5000).toLocaleString()} free a month, then ${gr.usd_per_1k ?? 14} per 1,000){gr.counted_since ? `, counted since ${gr.counted_since}` : ", not counted before 13 Dec 2026"}.</li>
         {svc.map((x: any) => (
-          <li key={x.key}>{x.label}: {x.set ? `${usd(x.usd)} (${usd(x.month_usd)} a month)` : <span className="text-amber-300">not set yet - {x.env} in Railway, so it is not in the total</span>}.</li>
+          <li key={x.key}>{x.label}: {x.live ? `${usd(x.usd)}, live from ${x.key === "ads" ? "Meta" : "Railway"}${x.note ? ` (${x.note})` : ""}` : x.set ? `${usd(x.usd)} (${usd(x.month_usd)} a month, typed in)` : <span className="text-amber-300">not set yet - {x.env} in Railway, so it is not in the total</span>}{!x.live && x.note ? <span className="text-amber-300"> - {x.note}</span> : null}.</li>
         ))}
         <li>Paid job sources: {ps.usd === 0 ? "$0, every source is inside its free monthly allowance" : <span className="text-amber-300">past the free allowance: {(ps.over_allowance || []).join(", ")} - not in the total</span>}.</li>
       </ul>
