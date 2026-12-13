@@ -20,9 +20,11 @@ TEST_DOMAIN = "@job-hunter.test"
 # Gemini 2.5 Flash list price for input tokens (most of our tokens are prompt):
 # a floor for the estimate in the message, never used for any decision.
 USD_PER_M_TOKENS = 0.30
-# Today's full cost (costreport.day_cost: tokens, Google queries, 1/30 of every
-# monthly service) above this alerts the owner once a day. Owner's number to
-# set: JH_COST_ALERT_USD_DAY (Railway env); 0 turns it off.
+# Today's USAGE cost - Gemini tokens + Google queries, the part that can run
+# away - above this alerts the owner once a day. Monthly services (Railway,
+# ads ~$20/day while they run...) are in the total and the evening report but
+# not in this test: they would trip it every day without anything going wrong.
+# Owner's number to set: JH_COST_ALERT_USD_DAY (Railway env); 0 turns it off.
 COST_ALERT_USD_DAY = 20.0
 
 
@@ -132,13 +134,14 @@ def due(conn, ai_usage):
     limit = cost_alert_usd_day()
     if limit > 0 and not _seen(conn, "cost_day:%s" % day):
         dc = _day_cost(conn, day)
-        if dc and dc["usd"] >= limit:
+        usage = round(dc["gemini_usd"] + dc["grounding_usd"], 2) if dc else 0.0
+        if dc and usage >= limit:
             out.append(("cost_day:%s" % day,
-                        "Job Hunter has cost $%.2f today so far (UTC day), over your $%.0f alert: Gemini $%.2f, "
-                        "Google searches $%.2f (%s queries), monthly services $%.2f. Admin -> Today -> Running "
-                        "cost has the breakdown. To change the alert: Railway -> web -> Variables -> "
-                        "JH_COST_ALERT_USD_DAY." % (dc["usd"], limit, dc["gemini_usd"], dc["grounding_usd"],
-                                                     f"{dc['queries']:,}", dc["services_usd"])))
+                        "Job Hunter's AI cost today is $%.2f so far (UTC day), over your $%.0f alert: Gemini $%.2f, "
+                        "Google searches $%.2f (%s queries). Monthly services add $%.2f a day on top. Admin -> "
+                        "Today -> Running cost has the breakdown. To change the alert: Railway -> web -> Variables "
+                        "-> JH_COST_ALERT_USD_DAY." % (usage, limit, dc["gemini_usd"], dc["grounding_usd"],
+                                                       f"{dc['queries']:,}", dc["services_usd"])))
     quota = resend_daily_quota(conn)
     paid = quota == "none"          # Resend itself says: no daily cap on this account
     n = real_users(conn)
