@@ -88,6 +88,67 @@ def _fire_user_created(user_id, email, name, provider):
             print("[admin-notify] ERROR new-user hook failed for user %s: %s" % (user_id, e))
 
 
+# ── Disabled accounts come back on sign-in (owner, 2026-12-13) ──────────────────
+# An early user (Shay) whose account had been disabled signed in with Google:
+# the sign-in "worked", the session was refused on the next request, and he was
+# back on the landing page with no word; his reset email was never sent. The
+# owner's rule: a returning person who proves the account is theirs (right
+# password, Google, or a reset link) switches it back on, and the owner hears
+# about it. Accounts on the reserved .test domain (test account, probes, E2E)
+# stay off - they are switched off on purpose and are not people.
+_user_reactivated_hooks = []
+
+
+def on_user_reactivated(fn):
+    """Register fn(user_id=, email=, name=, how=) to run after a disabled account is switched on."""
+    _user_reactivated_hooks.append(fn)
+    return fn
+
+
+def _fire_user_reactivated(user_id, email, name, how):
+    for fn in list(_user_reactivated_hooks):
+        try:
+            fn(user_id=user_id, email=email, name=name, how=how)
+        except Exception as e:   # a failed alert must never fail the sign-in
+            print("[admin-notify] ERROR reactivation hook failed for user %s: %s" % (user_id, e))
+
+
+def may_reactivate(email) -> bool:
+    import testaccount
+    return not testaccount.is_test_address(email)
+
+
+def _usable(conn, row, how):
+    """The account as a dict if it may be used now, switching a disabled one back on
+    (and telling the owner); None if it must stay off."""
+    if row is None:
+        return None
+    row = dict(row)
+    if row.get("is_active", 1):
+        return row
+    if not may_reactivate(row.get("email")):
+        return None
+    conn.execute("UPDATE users SET is_active=1 WHERE id=? AND is_active=0", (row["id"],))
+    conn.commit()
+    row["is_active"] = 1
+    print("[account] user %s was disabled - switched back on (%s)" % (row["id"], how))
+    _fire_user_reactivated(row["id"], row.get("email"), row.get("name"), how)
+    return row
+
+
+def reactivate(user_id: int, how: str) -> bool:
+    """Switch a disabled account back on after it proved itself some other way
+    (a used reset link). True if it was off and is now on."""
+    conn = _get_db()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        was_off = bool(row) and not row["is_active"]
+        got = _usable(conn, row, how)
+        return bool(was_off and got)
+    finally:
+        conn.close()
+
+
 # ── Sign-up brake (2026-11-24, launch item C5) ──────────────────────────────────
 # JH_SIGNUPS=paused stops new accounts; JH_SIGNUP_DAILY_CAP=N (0 = no cap) stops
 # them once N accounts were made today (UTC). Existing users always sign in, the
@@ -231,15 +292,18 @@ def authenticate(email: str, password: str):
     conn = _get_db()
     try:
         user = conn.execute(
-            "SELECT * FROM users WHERE email=? AND is_active=1",
+            "SELECT * FROM users WHERE email=?",
             (email.strip().lower(),)
         ).fetchone()
-        conn.close()
         if not user:
             return None, "Invalid email or password."
         if not verify_password(password, user["password_hash"], user["salt"]):
             return None, "Invalid email or password."
-        return dict(user), None
+        # Right password on a disabled account: it comes back (2026-12-13).
+        user = _usable(conn, user, "password")
+        if not user:
+            return None, "Invalid email or password."
+        return user, None
     finally:
         conn.close()
 
@@ -591,17 +655,26 @@ def find_or_create_google_user(google_sub: str, email: str, name: str = "", avat
     conn = _get_db()
     try:
         # 1. Already linked by Google subject id
+        # Disabled accounts are found too and switched back on (2026-12-13): skipping
+        # them fell through to "create", hit the unique email, and the race branch
+        # below handed back the disabled account as a success - a session that was
+        # refused on the next request.
         row = conn.execute(
-            "SELECT * FROM users WHERE google_sub=? AND is_active=1", (google_sub,)
+            "SELECT * FROM users WHERE google_sub=?", (google_sub,)
         ).fetchone()
         if row:
-            return dict(row), False, None
+            row = _usable(conn, row, "google")
+            if not row:
+                return None, False, "This account can't be used."
+            return row, False, None
 
         # 2. Existing account with the same verified email -> link it
         row = conn.execute(
-            "SELECT * FROM users WHERE email=? AND is_active=1", (normalized_email,)
+            "SELECT * FROM users WHERE email=?", (normalized_email,)
         ).fetchone()
         if row:
+            if not _usable(conn, row, "google"):
+                return None, False, "This account can't be used."
             conn.execute(
                 "UPDATE users SET google_sub=?, avatar_url=COALESCE(NULLIF(?,''), avatar_url), "
                 "email_verified_at=COALESCE(email_verified_at, ?) WHERE id=?",
@@ -644,8 +717,9 @@ def find_or_create_google_user(google_sub: str, email: str, name: str = "", avat
                 "SELECT * FROM users WHERE google_sub=? OR email=?",
                 (google_sub, normalized_email)
             ).fetchone()
+            row = _usable(conn, row, "google") if row else None
             if row:
-                return dict(row), False, None
+                return row, False, None
         print("[auth] ERROR Google sign-up failed: %s" % e)
         return None, False, "Something went wrong signing you in with Google. Please try again."
     finally:
