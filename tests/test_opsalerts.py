@@ -127,3 +127,47 @@ def test_evening_report_with_no_sign_ups_old_enough(stack):
         assert "None%" not in msg and "no sign-ups 2+ days old yet" in msg
     finally:
         conn.close()
+
+
+import sqlite3
+
+import migrations
+import pytest
+
+
+@pytest.fixture
+def conn():
+    c = sqlite3.connect(":memory:")
+    migrations.run(c)
+    yield c
+    c.close()
+
+
+# 2026-12-13: the owner moved Resend to Pro and still got "free plan stops at
+# 100 a day" - the alert only counted our own sends and never knew the plan.
+def _emails_alerts(conn):
+    return [m for k, m in opsalerts.due(conn, {}) if k.startswith("emails_")]
+
+
+def _send(conn, n, headers):
+    for _ in range(n):
+        opsalerts.count_email(conn)
+        opsalerts.note_quota(conn, headers)
+
+
+def test_paid_plan_no_daily_header_means_no_free_plan_alert(conn):
+    _send(conn, 85, {"x-resend-monthly-quota": "900", "ratelimit-limit": "10"})
+    assert opsalerts.resend_daily_quota(conn) == "none"
+    assert _emails_alerts(conn) == []
+
+
+def test_free_plan_header_still_alerts_and_counts_received_mail(conn):
+    _send(conn, 10, {"X-Resend-Daily-Quota": "82"})          # Resend counts inbound too
+    assert opsalerts.resend_daily_quota(conn) == 82
+    assert "82 emails sent today" in _emails_alerts(conn)[0]
+
+
+def test_no_headers_at_all_keeps_the_old_behaviour(conn):
+    _send(conn, 85, None)
+    assert opsalerts.resend_daily_quota(conn) is None
+    assert len(_emails_alerts(conn)) == 1

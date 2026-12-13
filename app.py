@@ -679,7 +679,10 @@ def _signups_health():
         try:
             return {"mode": mode, "daily_cap": cap, "today": auth.signups_today(conn),
                     "waitlist": auth.waitlist_count(conn), "users": opsalerts.real_users(conn),
-                    "emails_today": opsalerts.emails_today(conn)}
+                    "emails_today": opsalerts.emails_today(conn),
+                    # Resend's own word on today's last send: a number = free plan
+                    # (used today), "none" = no daily cap (paid), null = no send yet
+                    "resend_daily_quota": opsalerts.resend_daily_quota(conn)}
         finally:
             conn.close()
     except Exception as e:
@@ -885,6 +888,7 @@ def send_email(to_addr: str, subject: str, body: str, reply_to: str = "", as_noa
             _ec = database.get_db()
             try:
                 opsalerts.count_email(_ec)
+                opsalerts.note_quota(_ec, result.get("http_headers"))
             finally:
                 _ec.close()
         except Exception as _ece:
