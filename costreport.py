@@ -123,7 +123,8 @@ def _live(key, env, since_day, until):
         got = livecosts.meta_spend_by_day(since_day, until.strftime("%Y-%m-%d"), env)
         if got is None:
             return None, livecosts.last_error("meta") or "no answer"
-        note = "" if got["currency"].upper() == "USD" else "%s %.2f converted" % (got["currency"], got["native_total"])
+        note = "" if got["currency"].upper() == "USD" else "%s %.2f at the %s" % (
+            got["currency"], got["native_total"], got.get("fx") or "converted")
         return round(sum(got["days"].values()), 2), note
     return None, ""
 

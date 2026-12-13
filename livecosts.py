@@ -24,8 +24,12 @@ Meta ads
     The Marketing API's ad-account insights, `spend` per day, with a system-user
     token that has ads_read only (it can read reports, not change ads).
       META_ADS_TOKEN, META_AD_ACCOUNT_ID (digits, with or without "act_").
-    A non-dollar account is converted with JH_FX_<CUR>_PER_USD (e.g.
-    JH_FX_ILS_PER_USD=3.3); without it the spend is reported as not converted.
+    A non-dollar account (Job Hunter's is in shekels) is converted at the Bank
+    of Israel's official representative rate, read live from its public API
+    (boi.org.il/PublicApi/GetExchangeRate?key=USD, no key needed; owner:
+    "use the real exchange rate and not a fixed one"), cached for an hour.
+    Only if that cannot be read is JH_FX_<CUR>_PER_USD used, and without
+    either the spend is reported as not converted - never guessed.
 
 Every answer is cached for CACHE_S (an hour) so the Admin page and the
 10-minute alert loop cost at most one call per range an hour. A failed call
@@ -44,6 +48,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 RAILWAY_API = "https://backboard.railway.com/graphql/v2"
+BOI_RATE_API = "https://boi.org.il/PublicApi/GetExchangeRate?key=%s"
 META_API = "https://graph.facebook.com/%s" % (os.environ.get("META_API_VERSION", "").strip() or "v25.0")
 CACHE_S = 3600
 
@@ -156,16 +161,48 @@ def meta_configured(env=None) -> bool:
     return bool((env.get("META_ADS_TOKEN") or "").strip() and (env.get("META_AD_ACCOUNT_ID") or "").strip())
 
 
-def _fx_to_usd(amount, currency, env):
+def _boi_ils_per(cur):
+    """Shekels per 1 unit of `cur` at the Bank of Israel's representative rate,
+    with the date it was published, or None."""
+    if cur == "ILS":
+        return 1.0, ""
+
+    def fetch():
+        try:
+            data = _http_json(urllib.request.Request(BOI_RATE_API % urllib.parse.quote(cur),
+                                                     headers={"Accept": "application/json",
+                                                              "User-Agent": "job-hunter-costs"}))
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            return _fail("fx", "Bank of Israel %s rate: %s: %s" % (cur, type(exc).__name__, exc))
+        rate = data.get("currentExchangeRate") if isinstance(data, dict) else None
+        try:
+            rate = float(rate) / float(data.get("unit") or 1)
+        except (TypeError, ValueError):
+            return _fail("fx", "Bank of Israel %s rate: no rate in the answer" % cur)
+        if rate <= 0:
+            return _fail("fx", "Bank of Israel %s rate: %s" % (cur, rate))
+        return rate, str(data.get("lastUpdate") or "")[:10]
+
+    return _cached(("boi", cur), fetch)
+
+
+def usd_per_unit(currency, env=None):
+    """(USD per 1 unit of `currency`, how it was obtained) or (None, why)."""
+    env = os.environ if env is None else env
     cur = (currency or "USD").upper()
     if cur == "USD":
-        return amount
+        return 1.0, ""
+    a, b = _boi_ils_per(cur), _boi_ils_per("USD")
+    if a and b:
+        return a[0] / b[0], "Bank of Israel rate %.4f ₪/$%s" % (b[0], " of " + b[1] if b[1] else "")
     raw = (env.get("JH_FX_%s_PER_USD" % cur) or "").strip()
     try:
         rate = float(raw)
     except ValueError:
-        return None
-    return amount / rate if rate > 0 else None
+        rate = 0.0
+    if rate > 0:
+        return 1.0 / rate, "fixed JH_FX_%s_PER_USD=%s (Bank of Israel not reachable)" % (cur, raw)
+    return None, "no %s rate: Bank of Israel not reachable and JH_FX_%s_PER_USD not set" % (cur, cur)
 
 
 def meta_spend_by_day(since_day: str, until_day: str, env=None):
@@ -195,16 +232,16 @@ def meta_spend_by_day(since_day: str, until_day: str, env=None):
             return _fail("meta", "%s: %s" % (type(exc).__name__, exc))
         rows = data.get("data") or []
         cur = (rows[0].get("account_currency") if rows else "") or "USD"
+        per, how = usd_per_unit(cur, env)
+        if per is None:
+            return _fail("meta", "spend is in %s; %s" % (cur, how))
         native, days = 0.0, {}
         for r in rows:
             amt = float(r.get("spend") or 0.0)
             native += amt
-            usd = _fx_to_usd(amt, cur, env)
-            if usd is None:
-                return _fail("meta", "spend is in %s; set JH_FX_%s_PER_USD in Railway to convert it" % (cur, cur.upper()))
-            days[r.get("date_start")] = round(usd, 4)
+            days[r.get("date_start")] = round(amt * per, 4)
         _LAST_ERROR.pop("meta", None)
-        return {"days": days, "currency": cur, "native_total": round(native, 2)}
+        return {"days": days, "currency": cur, "native_total": round(native, 2), "fx": how}
 
     return _cached(("meta", since_day, until_day), fetch)
 
