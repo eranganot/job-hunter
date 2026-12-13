@@ -470,7 +470,7 @@ def check(user_id: int | None = None, cost: int = 1):
 
 
 def _record(user_id, purpose, model, prompt_tokens, output_tokens, total_tokens,
-            ok=True, error="", latency_s=0.0):
+            ok=True, error="", latency_s=0.0, search_queries=0):
     try:  # PostHog LLM analytics: metadata only (analytics.ai_generation), never raises
         import analytics
         analytics.ai_generation(user_id, purpose, model, prompt_tokens, output_tokens, latency_s,
@@ -489,7 +489,7 @@ def _record(user_id, purpose, model, prompt_tokens, output_tokens, total_tokens,
             cur["tokens"] += int(total_tokens or 0)
     row = (day, user_id, purpose, model, 1, int(prompt_tokens or 0),
            int(output_tokens or 0), int(total_tokens or 0), 1 if ok else 0,
-           (error or "")[:300])
+           (error or "")[:300], int(search_queries or 0))
     _flush(row)
 
 
@@ -533,6 +533,21 @@ def _usage_from(result: dict) -> tuple:
         # Some responses count thinking separately; fall back to the sum.
         t = int(p or 0) + int(o or 0) + int(meta.get("thoughtsTokenCount") or 0)
     return int(p or 0), int(o or 0), int(t or 0)
+
+
+def search_queries_in(result: dict) -> int:
+    """Google Search queries Gemini ran for this response (grounding).
+
+    Gemini 3.x bills grounding per QUERY ($14 / 1,000 past 5,000 free a month),
+    and one grounded prompt can run several; the response lists them in
+    groundingMetadata.webSearchQueries. Before 2026-12-13 nothing counted them,
+    and they were ~70% of the bill.
+    """
+    n = 0
+    for cand in (result or {}).get("candidates") or []:
+        gm = (cand or {}).get("groundingMetadata") or {}
+        n += len(gm.get("webSearchQueries") or [])
+    return n
 
 
 def _served_model(result: dict, asked: str) -> str:
@@ -643,7 +658,7 @@ def generate(body, *, purpose: str, user_id: int | None = None,
                 result = json.loads(resp.read().decode("utf-8"))
             p, o, t = _usage_from(result)
             _record(user_id, purpose, _served_model(result, model), p, o, t, ok=True,
-                    latency_s=time.time() - _t0)
+                    latency_s=time.time() - _t0, search_queries=search_queries_in(result))
             return result
         except urllib.error.HTTPError as e:
             last = e

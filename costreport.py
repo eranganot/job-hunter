@@ -13,9 +13,17 @@ What is counted, and where each number comes from:
     INCLUDING thinking tokens, so billable output = total - prompt, not the
     candidates count. A model missing from PRICES is priced as Flash and named
     in `unpriced`, so a model change shows up instead of costing $0.
-  * Hosting (Railway) - not visible from inside the app. JH_HOSTING_USD_MONTH
-    (Railway env) is the monthly bill; spread evenly over the window. Unset =
-    reported as not set, never guessed.
+  * Google Search grounding (2026-12-13) - Gemini 3.x bills every search query
+    the model runs: GROUNDING_FREE_MONTH a month free (shared by the billing
+    account), then GROUNDING_USD_PER_1K. The ledger counts queries per call
+    (llm_usage.search_queries, from the response); priced per calendar month.
+    It was ~70% of the bill in Dec 2026 and was not counted before.
+  * Services billed by the month (SERVICES): Railway, Resend, the domain, ads,
+    and PostHog / Sentry / the Bright Data proxy where configured. Not visible
+    from inside the app, so each is a Railway variable JH_COST_<KEY>_USD_MONTH
+    (Railway also reads the older JH_HOSTING_USD_MONTH); spread evenly over the
+    window. A required one that is unset is named, the total says it is
+    incomplete, and nothing is guessed. 0 is a real answer (a free plan).
   * Paid job sources - each runs on a free monthly allowance (paidpool.py), so
     $0 while every one stays inside it; a source past its allowance is named.
 
@@ -41,6 +49,24 @@ PRICES = {
     "gemini-2.5-pro": (1.25, 10.00),
 }
 FALLBACK = "gemini-3.5-flash-lite"
+
+# Google Search grounding on Gemini 3.x (ai.google.dev pricing, and the owner's
+# bill: 8,577 queries = $120.08 in Dec 2026).
+GROUNDING_FREE_MONTH = 5000
+GROUNDING_USD_PER_1K = 14.0
+
+# (key, label, required?) - required(env) says whether the service is in use.
+# Monthly USD from JH_COST_<KEY>_USD_MONTH.
+SERVICES = (
+    ("railway", "Railway (hosting, Postgres, volumes)", lambda env: True),
+    ("resend", "Resend (email)", lambda env: bool(env.get("RESEND_API_KEY"))),
+    ("domain", "Domain job-hunter.work (yearly / 12)", lambda env: True),
+    ("posthog", "PostHog (analytics)", lambda env: bool(env.get("JH_POSTHOG_KEY"))),
+    ("sentry", "Sentry (errors)", lambda env: bool(env.get("JH_SENTRY_DSN"))),
+    ("proxy", "Bright Data proxy (apply engine)", lambda env: bool(env.get("RESIDENTIAL_PROXY_URL"))),
+    ("ads", "Ads (Meta and other)", lambda env: True),
+    ("other", "Anything else", lambda env: False),
+)
 DECISIONS = ("job_approved", "job_rejected", "bulk_approve", "bulk_reject")
 
 
@@ -58,13 +84,73 @@ def gemini_usd(prompt_tokens, total_tokens, model=FALLBACK):
     return int(prompt_tokens or 0) / 1e6 * pin + out / 1e6 * pout
 
 
+def _month_env(*names):
+    for name in names:
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            continue
+        try:
+            v = float(raw)
+        except ValueError:
+            return None
+        return v if v >= 0 else None
+    return None
+
+
 def hosting_month_usd():
-    raw = os.environ.get("JH_HOSTING_USD_MONTH", "").strip()
+    return _month_env("JH_COST_RAILWAY_USD_MONTH", "JH_HOSTING_USD_MONTH")
+
+
+def service_month_usd(key):
+    if key == "railway":
+        return hosting_month_usd()
+    return _month_env("JH_COST_%s_USD_MONTH" % key.upper())
+
+
+def services(days, env=None):
+    """Every service billed by the month, spread over `days`."""
+    env = os.environ if env is None else env
+    out = []
+    for key, label, required in SERVICES:
+        month = service_month_usd(key)
+        need = bool(required(env))
+        if month is None and not need:
+            continue
+        out.append({"key": key, "label": label, "set": month is not None, "required": need,
+                    "month_usd": month, "usd": round(month * days / 30.0, 2) if month is not None else None,
+                    "env": "JH_COST_%s_USD_MONTH" % key.upper()})
+    return out
+
+
+def grounding_by_day(conn, since_day, until_day=None):
+    """{day: search queries}, or None when the ledger predates the column."""
     try:
-        v = float(raw) if raw else None
-    except ValueError:
+        rows = conn.execute(
+            "SELECT day, COALESCE(SUM(search_queries),0) AS q FROM llm_usage WHERE day >= ? "
+            "GROUP BY day ORDER BY day", (since_day,)).fetchall()
+    except Exception:
         return None
-    return v if v is not None and v >= 0 else None
+    return {r["day"]: int(r["q"]) for r in rows if not until_day or r["day"] <= until_day}
+
+
+def grounding_usd(by_day, since_day, free=None, per_1k=None):
+    """Price queries per calendar month: the first `free` of each month cost $0.
+
+    by_day must start at the first of since_day's month, so the free allowance
+    already used earlier that month is taken into account."""
+    free = GROUNDING_FREE_MONTH if free is None else free
+    per_1k = GROUNDING_USD_PER_1K if per_1k is None else per_1k
+    usd, queries, month, cum = 0.0, 0, None, 0
+    for day in sorted(by_day):
+        if day[:7] != month:
+            month, cum = day[:7], 0
+        q = int(by_day[day] or 0)
+        paid = max(0, cum + q - free) - max(0, cum - free)
+        cum += q
+        if day >= since_day:
+            queries += q
+            usd += paid * per_1k / 1000.0
+    return round(usd, 2), queries
 
 
 def report(conn, days=30, now=None, test_user_ids=(), paid_sources=None):
@@ -93,14 +179,28 @@ def report(conn, days=30, now=None, test_user_ids=(), paid_sources=None):
         gem["by_purpose"][r["purpose"]] = gem["by_purpose"].get(r["purpose"], 0.0) + usd
         if r["first_day"] and (gem["first_day"] is None or r["first_day"] < gem["first_day"]):
             gem["first_day"] = r["first_day"]
+    # Grounding: per calendar month, from the first of since_day's month.
+    by_day = grounding_by_day(conn, since_day[:8] + "01")
+    g_usd, g_q = grounding_usd(by_day or {}, since_day)
+    counted = sorted(d for d, q in (by_day or {}).items() if q)
+    gem["grounding"] = {"queries": g_q, "usd": g_usd, "counted_since": counted[0] if counted else None,
+                        "free_month": GROUNDING_FREE_MONTH, "usd_per_1k": GROUNDING_USD_PER_1K}
+    if g_usd:
+        gem["by_purpose"]["web search (Google queries)"] = gem["by_purpose"].get(
+            "web search (Google queries)", 0.0) + g_usd
+    gem["tokens_usd"] = round(gem["usd"], 2)
+    gem["usd"] += g_usd
     gem["by_purpose"] = [{"purpose": k, "usd": round(v, 2)}
                          for k, v in sorted(gem["by_purpose"].items(), key=lambda kv: -kv[1])][:6]
     gem["usd"] = round(gem["usd"], 2)
     gem["test_account_usd"] = round(gem["test_account_usd"], 2)
 
+    svc = services(days)
     month = hosting_month_usd()
     hosting = {"set": month is not None, "month_usd": month,
                "usd": round(month * days / 30.0, 2) if month is not None else None}
+    services_usd = round(sum(x["usd"] or 0.0 for x in svc), 2)
+    missing = [x["label"] for x in svc if x["required"] and not x["set"]]
 
     over = [s.get("label") or k for k, s in (paid_sources or {}).items()
             if int(s.get("month_used") or 0) > int(s.get("free_allowance") or 0)]
@@ -122,14 +222,34 @@ def report(conn, days=30, now=None, test_user_ids=(), paid_sources=None):
         if int(r[0]) not in test_ids)
     active_admins = sum(1 for r in people if str(r["role"] or "") == "admin")
 
-    total = gem["usd"] + (hosting["usd"] or 0.0) + (sources["usd"] or 0.0)
+    total = gem["usd"] + services_usd + (sources["usd"] or 0.0)
     return {
         "days": days, "since": since_day,
         "gemini": gem, "hosting": hosting, "paid_sources": sources,
+        "services": svc, "services_usd": services_usd, "missing": missing,
         "total_usd": round(total, 2),
-        "complete": hosting["set"] and sources["usd"] is not None,
+        "complete": not missing and sources["usd"] is not None,
         "active_users": active, "active_admins": active_admins,
         "per_active_user_usd": round(total / active, 2) if active else None,
         "active_user_days": user_days,
         "per_active_user_day_usd": round(total / user_days, 3) if user_days else None,
     }
+
+
+def day_cost(conn, day, env=None):
+    """What one UTC day cost, everything included: Gemini tokens at list price,
+    the grounding queries past the month's free allowance, and 1/30 of every
+    monthly service. {'usd', 'gemini_usd', 'grounding_usd', 'queries',
+    'services_usd', 'missing'}."""
+    gem = 0.0
+    for r in conn.execute(
+            "SELECT model, COALESCE(SUM(prompt_tokens),0) AS p, COALESCE(SUM(total_tokens),0) AS t "
+            "FROM llm_usage WHERE day = ? GROUP BY model", (day,)).fetchall():
+        gem += gemini_usd(r["p"], r["t"], r["model"])
+    by_day = grounding_by_day(conn, day[:8] + "01", until_day=day) or {}
+    g_usd, g_q = grounding_usd(by_day, day)
+    svc = services(1, env)
+    s_usd = round(sum(x["usd"] or 0.0 for x in svc), 2)
+    return {"usd": round(gem + g_usd + s_usd, 2), "gemini_usd": round(gem, 2), "grounding_usd": g_usd,
+            "queries": g_q, "services_usd": s_usd,
+            "missing": [x["label"] for x in svc if x["required"] and not x["set"]]}

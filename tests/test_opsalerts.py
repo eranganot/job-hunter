@@ -171,3 +171,32 @@ def test_no_headers_at_all_keeps_the_old_behaviour(conn):
     _send(conn, 85, None)
     assert opsalerts.resend_daily_quota(conn) is None
     assert len(_emails_alerts(conn)) == 1
+
+
+def test_a_day_over_the_cost_alert_tells_the_owner_once(stack, monkeypatch):
+    """Owner, 2026-12-13: the cost the app shows must be the real one - and a
+    ₪150 day must not wait for a Google receipt to be noticed."""
+    monkeypatch.setenv("JH_COST_ALERT_USD_DAY", "5")
+    conn = _conn(stack)
+    try:
+        day = opsalerts._today()
+        conn.execute("DELETE FROM app_flags WHERE key LIKE 'cost_day:%'")
+        conn.execute("DELETE FROM llm_usage WHERE day=?", (day,))
+        conn.commit()
+        assert not [k for k, _ in opsalerts.due(conn, {}) if k.startswith("cost_day:")]
+        conn.execute("INSERT INTO llm_usage (day, user_id, purpose, model, calls, prompt_tokens, output_tokens, "
+                     "total_tokens, ok, search_queries) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (day, None, "web_search", "gemini-3.5-flash-lite", 1, 1_000_000, 0, 1_000_000, 1, 6000))
+        conn.commit()
+        hits = [(k, m) for k, m in opsalerts.due(conn, {}) if k.startswith("cost_day:")]
+        assert len(hits) == 1
+        k, m = hits[0]
+        assert "over your $5 alert" in m and "Google searches" in m and "JH_COST_ALERT_USD_DAY" in m
+        opsalerts._mark(conn, k)
+        assert not [k for k, _ in opsalerts.due(conn, {}) if k.startswith("cost_day:")]
+        msg = opsalerts.evening_report(conn, _usage(10, 15000))
+        assert "Cost today: $" in msg
+    finally:
+        conn.execute("DELETE FROM llm_usage WHERE day=?", (opsalerts._today(),))
+        conn.commit()
+        conn.close()
