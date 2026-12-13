@@ -3611,7 +3611,21 @@ def run_job_search(user_id: int, by_user: bool = False):
                     # -- Supplemental: Gemini + Google Search (parallel, CV-aware, scored) --
                     import os as _os_ws
                     _GEMINI_KEY_WS = _os_ws.environ.get('GEMINI_API_KEY', '')
-                    if _GEMINI_KEY_WS:
+                    # Once a day per user, at most 3 searches (owner, 2026-12-13: each Google
+                    # query Gemini runs is billed on 3.x - websearchplan.py).
+                    import websearchplan as _wsp
+                    _ws_done_today = False
+                    try:
+                        _wsp_c = database.get_db()
+                        try:
+                            _ws_done_today = _wsp.ran_on(_wsp_c, user_id, today)
+                        finally:
+                            _wsp_c.close()
+                    except Exception as _wsp_err:
+                        print(f"[search] WARNING web search day check failed, running it: {_wsp_err}")
+                    if _GEMINI_KEY_WS and _ws_done_today:
+                        print("[search] Web search skipped - already ran today for this user")
+                    if _GEMINI_KEY_WS and not _ws_done_today:
                         # Build a rich candidate context for the search prompt
                         try:
                             _sen_ws = str(profile["seniority"] or "").strip()
@@ -3671,7 +3685,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                             return []
 
                         # Build search queries: one per title + one broad seniority+location query
-                        _ws_queries = [f'{t} jobs in {_locs_str}' for t in jobtype.queries(titles_, job_types, limit=4)[:6]]
+                        _ws_title_qs = [f'{t} jobs in {_locs_str}' for t in jobtype.queries(titles_, job_types, limit=4)[:6]]
+                        _ws_broad = None
                         # Strip seniority prefixes from titles to avoid "Senior Senior PM" duplication
                         _level_words = {'senior', 'sr', 'sr.', 'lead', 'principal', 'staff', 'vp', 'director', 'head', 'vice', 'president', 'chief'}
                         _clean_titles = [
@@ -3680,10 +3695,11 @@ def run_job_search(user_id: int, by_user: bool = False):
                         ]
                         _clean_titles = [t for t in _clean_titles if t.strip()]
                         if _clean_titles:
-                            _ws_queries.append(
+                            _ws_broad = (
                                 f'{(_seniority_hint + " ") if _seniority_hint else ""}{" OR ".join(_clean_titles)} '
                                 f'startup Israel site:greenhouse.io OR site:lever.co OR site:comeet.com OR site:myworkdayjobs.com'
                             )
+                        _ws_queries = _wsp.plan(_ws_title_qs, _ws_broad)
 
                         # Run all queries in parallel
                         _ws_raw = []
@@ -3696,6 +3712,14 @@ def run_job_search(user_id: int, by_user: bool = False):
                         _ws_threads = [_thr.Thread(target=_ws_worker, args=(q,), daemon=True) for q in _ws_queries]
                         for _wt in _ws_threads: _wt.start()
                         for _wt in _ws_threads: _wt.join(timeout=70)
+                        try:
+                            _wsp_c = database.get_db()
+                            try:
+                                _wsp.mark(_wsp_c, user_id, today)
+                            finally:
+                                _wsp_c.close()
+                        except Exception as _wsp_err:
+                            print(f"[search] WARNING web search day not recorded: {_wsp_err}")
 
                         print(f"[search] Web search: {len(_ws_queries)} queries → {len(_ws_raw)} raw results")
 
