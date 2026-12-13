@@ -381,9 +381,17 @@ export function SwipeFlow() {
     return <OnboardingView me={me} onDone={endOnboarding} />;
   }
 
+  // The logo is a home button everywhere (Shay, 2026-12-13): the dashboard on its
+  // first tab, nothing open on top of it, scrolled to the top.
+  const goHome = () => {
+    setShowSettings(false); setSettingsTab(undefined); setSelectedJob(null);
+    setView("dashboard"); setDashboardTab("queue");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   if (view === "dashboard") {
     return (
-      <DashboardView
+      <DashboardView onHome={goHome}
         me={me} activeTab={dashboardTab} setActiveTab={setDashboardTab}
         onBackToSwipe={() => setView("swipe")}
         approvedJobs={approvedJobs} appliedJobs={appliedJobs} deferredJobs={deferredJobs} onUnDefer={unDefer}
@@ -438,7 +446,7 @@ export function SwipeFlow() {
       <header className="relative z-10 bg-gray-800/80 backdrop-blur-lg border-b border-gray-700 safe-top">
         <div className={`${SHELL} px-5 lg:px-8 py-4 flex items-center justify-between`}>
           <div className="flex items-center gap-3">
-            <img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40" />
+            <button type="button" onClick={goHome} aria-label="Home" title="Home" className="shrink-0 rounded-xl"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40" /></button>
             <div><h1 className="text-xl font-bold text-white">Job Hunter</h1><p className="text-xs text-gray-400">Swipe to find your next role</p></div>
           </div>
           <div className="flex items-center gap-2">
@@ -879,7 +887,7 @@ function NoaGreeting({ me, toSwipe, onSwipe, onAddCvOrTitle }: { me: any; toSwip
 
 function DashboardView(p: any) {
   const [showSupport, setShowSupport] = useState(false);
-  const { me, activeTab, setActiveTab, onBackToSwipe, approvedJobs, appliedJobs, deferredJobs, onUnDefer, onMarkApplied, onRemoveQueued, onRetry, approvedCount, rejectedCount, deferredCount, selectedJob, setSelectedJob, onOpenSettings, showSettings, onCloseSettings, onReload, stats } = p;
+  const { onHome, me, activeTab, setActiveTab, onBackToSwipe, approvedJobs, appliedJobs, deferredJobs, onUnDefer, onMarkApplied, onRemoveQueued, onRetry, approvedCount, rejectedCount, deferredCount, selectedJob, setSelectedJob, onOpenSettings, showSettings, onCloseSettings, onReload, stats } = p;
   const [removeTarget, setRemoveTarget] = useState<UiJob | null>(null);
   const [sortBy, setSortBy] = useState<"match" | "date" | "company">("match");
   const isAdmin = me?.role === "admin" || (me as any)?.is_admin;
@@ -924,7 +932,7 @@ function DashboardView(p: any) {
           than two navigations to keep in sync. */}
       <aside className="hidden lg:flex lg:flex-col lg:w-56 xl:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-gray-800 border-r border-gray-700">
         <div className="flex items-center gap-3 px-5 py-5 border-b border-gray-700">
-          <img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40 shrink-0" />
+          <button type="button" onClick={onHome} aria-label="Home" title="Home" className="shrink-0 rounded-xl"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40 shrink-0" /></button>
           <div className="min-w-0"><h1 className="text-base font-bold text-white leading-tight">Job Hunter</h1><p className="text-xs text-gray-400 truncate">{me?.name ? `Hi ${me.name.split(" ")[0]}` : "Manage applications"}</p></div>
         </div>
         <nav className="flex-1 overflow-y-auto no-scrollbar px-3 py-3 space-y-1">
@@ -959,7 +967,7 @@ function DashboardView(p: any) {
       <div className="flex-1 min-w-0">
       <header className="bg-gray-800 border-b border-gray-700 safe-top lg:bg-gray-900">
         <div className={`${SHELL} px-5 lg:px-8 py-4 flex items-center justify-between`}>
-          <div className="flex items-center gap-3"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40 lg:hidden" /><div><h1 className="text-lg font-bold text-white lg:text-2xl">Dashboard</h1><p className="text-xs text-gray-400 lg:hidden">{me?.name ? `Hi ${me.name.split(" ")[0]}` : "Manage applications"}</p></div></div>
+          <div className="flex items-center gap-3"><button type="button" onClick={onHome} aria-label="Home" title="Home" className="shrink-0 rounded-xl lg:hidden"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40" /></button><div><h1 className="text-lg font-bold text-white lg:text-2xl">Dashboard</h1><p className="text-xs text-gray-400 lg:hidden">{me?.name ? `Hi ${me.name.split(" ")[0]}` : "Manage applications"}</p></div></div>
           {/* The rail carries these above lg; two copies on screen at once would
               be the thing a user notices before they notice the extra width. */}
           <div className="flex items-center gap-2 lg:hidden"><button onClick={onBackToSwipe} className="px-3.5 py-2 bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink rounded-xl text-sm font-medium flex items-center gap-2"><Briefcase className="w-4 h-4" />Swipe</button><button onClick={onOpenSettings} aria-label="Settings" className="p-2.5 bg-gray-800 rounded-xl border border-gray-700 active:bg-gray-700"><Settings className="w-5 h-5 text-gray-300" /></button></div>
