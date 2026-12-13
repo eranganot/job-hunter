@@ -303,7 +303,7 @@ def _landing_html(public_url: str = "", postings_checked=None, noa: str = "a") -
 </head>
 <body data-noa="{noa}">
 <header class="wrap top">
-  <a class="brand" href="/"><img src="/app/icon-192.png?v=forest" alt="" width="36" height="36"/><span>Job Hunter</span></a>
+  <a class="brand" href="/" onclick="if(location.pathname==='/'){{event.preventDefault();window.scrollTo({{top:0,behavior:'smooth'}})}}"><img src="/app/icon-192.png?v=forest" alt="" width="36" height="36"/><span>Job Hunter</span></a>
   <nav class="nav" aria-label="Account">
     <a class="btn ghost" href="/login">Sign in</a>
     <a class="btn go" href="/register" data-place="header">Meet Noa</a>

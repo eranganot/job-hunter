@@ -1656,6 +1656,27 @@ def _alert_admin_on_signup(user_id, email, name, provider):
     globals()["notify_admin_new_user"](new_user_email=email, new_user_name=name, provider=provider)
 
 
+def notify_admin_user_back(user_email: str, user_name: str, how: str = ""):
+    """The owner hears when a disabled account switches itself back on (2026-12-13)."""
+    admin_id, why = admin_alert_target()
+    if admin_id is None:
+        print(f"[admin-notify] ERROR no one to alert about returning user {user_email}: {why}")
+        return
+    display = user_name or user_email
+    message = (f"\U0001F504 Account back on: {display} ({user_email}) was disabled and has signed in "
+               f"again ({how}). The account is active again.")
+    try:
+        res = deliver_notification(admin_id, message, url_suffix=home_url(), from_noa=False)
+        print(f"[admin-notify] returning user {user_email}: {res}")
+    except Exception as e:
+        print(f"[admin-notify] ERROR delivery failed for returning user {user_email}: {e}")
+
+
+@auth.on_user_reactivated
+def _alert_admin_on_return(user_id, email, name, how):
+    globals()["notify_admin_user_back"](user_email=email, user_name=name, how=how)
+
+
 _LLM_PRUNED_ON = [""]
 
 
@@ -5198,7 +5219,10 @@ _AUTH_HEAD = """
   </script>
 """
 
-_MARK = '<img class="mark" src="/app/icon-192.png?v=forest" alt="" width="52" height="52"/>'
+# The logo leads home on every sign-in page (Shay, 2026-12-13): "/" is the landing page for
+# a stranger and the app for someone signed in.
+_MARK = ('<a href="/" aria-label="Job Hunter home" style="display:inline-block">'
+         '<img class="mark" src="/app/icon-192.png?v=forest" alt="" width="52" height="52"/></a>')
 
 _GOOGLE_SVG = ('<svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg">'
   '<path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"/>'
@@ -8365,10 +8389,13 @@ class Handler(BaseHTTPRequestHandler):
             if email:
                 _c = database.get_db()
                 try:
-                    _u = _c.execute("SELECT id, email FROM users WHERE email=? AND is_active=1", (email,)).fetchone()
+                    # Disabled accounts get the link too (2026-12-13): using it
+                    # switches them back on (auth.reactivate below). Before, they
+                    # got nothing while the page said a link was on its way.
+                    _u = _c.execute("SELECT id, email FROM users WHERE email=?", (email,)).fetchone()
                 finally:
                     _c.close()
-                if _u:
+                if _u and auth.may_reactivate(_u["email"]):
                     try:
                         _send_reset(_u["id"], _u["email"])
                     except Exception as _e:
@@ -8393,6 +8420,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _uid:
                 self.send_html(LINK_EXPIRED_HTML, 410)
                 return
+            auth.reactivate(_uid, "password reset")
             _n = auth.reset_password(_uid, pw)
             print("[auth] password reset for user %s; %s session(s) ended" % (_uid, _n))
             self.redirect("/login?notice=reset")
@@ -10281,6 +10309,53 @@ class Handler(BaseHTTPRequestHandler):
             if payload.get("run") and _out["key"].get("ok") is not False:
                 _out["run"] = paidpool.rerun_today(database.get_db, _src)
             self.send_json(_out)
+            return
+
+        # Clear a user's review list down to recent finds (owner, 2026-12-13: Shay came
+        # back to a list of jobs months old). Every 'new' job found before the cut-off
+        # becomes a system pass - the user's own passes and Noa's learning are untouched
+        # (both read rejected_by='user') - and carries a marker, so it can be undone:
+        #   UPDATE jobs SET status='new', rejected_by=NULL WHERE notes LIKE '%[admin: cleared old new]%'
+        # dry_run=true counts without changing anything.
+        if path == "/api/admin/clear-old-new":
+            if not user or user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            payload = self.read_json()
+            try:
+                _uid = int(payload.get("user_id"))
+                _days = int(payload.get("days", 7))
+            except (TypeError, ValueError):
+                self.send_json({"error": "user_id (and days) must be numbers"}, 400)
+                return
+            if _days < 1:
+                self.send_json({"error": "days must be at least 1"}, 400)
+                return
+            _cut = (datetime.now() - timedelta(days=_days)).strftime("%Y-%m-%d")
+            _old = "user_id=? AND status='new' AND (found_date IS NULL OR found_date < ?)"
+            conn = database.get_db()
+            try:
+                if conn.execute("SELECT 1 FROM users WHERE id=?", (_uid,)).fetchone() is None:
+                    self.send_json({"error": "No such user"}, 404)
+                    return
+                _would = conn.execute("SELECT COUNT(*) FROM jobs WHERE " + _old, (_uid, _cut)).fetchone()[0]
+                _keep = conn.execute("SELECT COUNT(*) FROM jobs WHERE user_id=? AND status='new' "
+                                     "AND found_date >= ?", (_uid, _cut)).fetchone()[0]
+                _cleared = 0
+                if not payload.get("dry_run"):
+                    _cleared = conn.execute(
+                        "UPDATE jobs SET status='rejected', rejected_by='system', "
+                        "notes=COALESCE(notes,'') || ' [admin: cleared old new]' WHERE " + _old,
+                        (_uid, _cut)).rowcount
+                    conn.commit()
+            finally:
+                conn.close()
+            if not payload.get("dry_run"):
+                database.log_activity(user["id"], "admin_clear_old_new",
+                                      f"User {_uid}: {_cleared} new job(s) found before {_cut} cleared, {_keep} kept")
+                print(f"[admin] clear-old-new user {_uid}: {_cleared} cleared, {_keep} kept (cut {_cut})")
+            self.send_json({"user_id": _uid, "cut_off": _cut, "dry_run": bool(payload.get("dry_run")),
+                            "old": _would, "cleared": _cleared, "kept": _keep})
             return
 
         if path == "/api/admin/clear-attempted":
