@@ -1502,6 +1502,15 @@ def m0060_work_setup(conn):
     conn.commit()
 
 
+def m0061_llm_search_queries(conn):
+    """Google Search queries per Gemini call (2026-12-13). Gemini 3.x bills
+    grounding per query; the ledger counted tokens only, so ~70% of the bill was
+    invisible to the running cost. Existing rows: 0 (not counted then)."""
+    if not _has_column(conn, "llm_usage", "search_queries"):
+        conn.execute("ALTER TABLE llm_usage ADD COLUMN search_queries INTEGER DEFAULT 0")
+    conn.commit()
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1563,6 +1572,7 @@ MIGRATIONS = [
     (58, "beta_searches_daily",         m0058_beta_searches_daily),
     (59, "daily_letter_by_email",       m0059_daily_letter_by_email),
     (60, "work_setup",                  m0060_work_setup),
+    (61, "llm_search_queries",          m0061_llm_search_queries),
 ]
 
 

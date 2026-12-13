@@ -727,15 +727,19 @@ const PURPOSE: Record<string, string> = {
   web_search: "web search", analyze_cv: "reading CVs", cv_optimizer: "CV advice", tailored_cv: "tailored CVs",
   cover_letter: "cover letters", check_job_status: "link checks", resume_search: "searches",
 };
-/** What the product costs to run, per active user (costreport.py). Ad spend is
-    a separate number, read from Meta once ads run. */
+/** What the product costs to run, per active user (costreport.py): Gemini
+    tokens, the Google searches Gemini runs, every monthly service, paid sources. */
 function RunningCostCard({ c }: { c: any }) {
   if (!c) return <p className="text-sm text-gray-400">Loading the running cost…</p>;
-  const g = c.gemini || {}, h = c.hosting || {}, ps = c.paid_sources || {};
+  const g = c.gemini || {}, ps = c.paid_sources || {}, gr = g.grounding || {};
+  const svc: any[] = c.services || [];
   const from = g.first_day && g.first_day > c.since ? g.first_day : c.since;
   return (
     <div>
       <h3 className="font-semibold text-white mb-3 flex items-center gap-2"><TrendingUp className="w-5 h-5 text-indigo-400" />Running cost</h3>
+      {c.missing?.length ? (
+        <p className="text-xs text-amber-300 mb-2">Not complete: {c.missing.join(", ")} not set yet, so not in the total. Railway → web → Variables, the JH_COST_…_USD_MONTH names below.</p>
+      ) : null}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         <div className="bg-gray-800 rounded-xl border border-indigo-500/40 py-3 text-center">
           <div className="text-xl font-bold text-white">{usd(c.per_active_user_usd)}</div>
@@ -761,10 +765,12 @@ function RunningCostCard({ c }: { c: any }) {
       </div>
       <ul className="text-xs text-gray-400 mt-2 space-y-0.5">
         <li>From {from} to today. Active = approved or passed on at least one job in that time ({c.active_admins ? "including you" : "not counting you"}; the test account never counts).</li>
-        <li>Gemini: {(g.calls || 0).toLocaleString()} calls at Google's list price{g.test_account_usd ? `, of which ${usd(g.test_account_usd)} the test account` : ""}{g.by_purpose?.length ? ". Most of it: " + g.by_purpose.slice(0, 3).map((b: any) => `${PURPOSE[b.purpose] || b.purpose} ${usd(b.usd)}`).join(", ") : ""}.{g.unpriced?.length ? ` Priced as Flash, no rate on file: ${g.unpriced.join(", ")}.` : ""}</li>
-        <li>Hosting (Railway): {h.set ? `${usd(h.usd)} (${usd(h.month_usd)} a month)` : <span className="text-amber-300">not set yet - JH_HOSTING_USD_MONTH in Railway, so it is not in the total</span>}.</li>
+        <li>Gemini: {usd(g.tokens_usd ?? g.usd)} for {(g.calls || 0).toLocaleString()} calls at Google's list price{g.test_account_usd ? `, of which ${usd(g.test_account_usd)} the test account` : ""}{g.by_purpose?.length ? ". Most of it: " + g.by_purpose.slice(0, 3).map((b: any) => `${PURPOSE[b.purpose] || b.purpose} ${usd(b.usd)}`).join(", ") : ""}.{g.unpriced?.length ? ` Priced as Flash-Lite, no rate on file: ${g.unpriced.join(", ")}.` : ""}</li>
+        <li>Google searches run by Gemini: {usd(gr.usd)} for {(gr.queries || 0).toLocaleString()} queries ({(gr.free_month || 5000).toLocaleString()} free a month, then ${gr.usd_per_1k ?? 14} per 1,000){gr.counted_since ? `, counted since ${gr.counted_since}` : ", not counted before 13 Dec 2026"}.</li>
+        {svc.map((x: any) => (
+          <li key={x.key}>{x.label}: {x.set ? `${usd(x.usd)} (${usd(x.month_usd)} a month)` : <span className="text-amber-300">not set yet - {x.env} in Railway, so it is not in the total</span>}.</li>
+        ))}
         <li>Paid job sources: {ps.usd === 0 ? "$0, every source is inside its free monthly allowance" : <span className="text-amber-300">past the free allowance: {(ps.over_allowance || []).join(", ")} - not in the total</span>}.</li>
-        <li>Ad spend is not here: it gets its own number, read from Meta, once ads run.</li>
       </ul>
     </div>
   );

@@ -1659,14 +1659,15 @@ def _alert_admin_on_signup(user_id, email, name, provider):
 _LLM_PRUNED_ON = [""]
 
 
-def _llm_ledger_write(day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error):
+def _llm_ledger_write(day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error,
+                      search_queries=0):
     """One row per Gemini call. Called by gemini.py, which never imports this."""
     conn = database.get_db()
     try:
         conn.execute(
             "INSERT INTO llm_usage (day, user_id, purpose, model, calls, prompt_tokens, "
-            "output_tokens, total_tokens, ok, error) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error))
+            "output_tokens, total_tokens, ok, error, search_queries) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error, int(search_queries or 0)))
         conn.commit()
     finally:
         conn.close()

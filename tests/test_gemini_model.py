@@ -91,3 +91,14 @@ def test_no_model_version_falls_back_to_the_model_asked_for(g, monkeypatch):
 def test_3_5_flash_lite_is_priced_from_the_bill():
     (pin, pout), known = costreport._price("gemini-3.5-flash-lite-001")
     assert known and (pin, pout) == (0.30, 2.50)
+
+
+def test_the_google_searches_gemini_ran_are_counted_in_the_ledger(g, monkeypatch):
+    payload = dict(OK_PAYLOAD)
+    payload["candidates"] = [{"content": {"parts": [{"text": "[]"}]},
+                              "groundingMetadata": {"webSearchQueries": ["pm jobs tel aviv", "pm greenhouse"]}}]
+    _capture(monkeypatch, payload)
+    gemini.generate(json.loads(json.dumps(BODY)), purpose="web_search")
+    gemini.generate(json.loads(json.dumps(BODY)), purpose="t", model="gemini-2.5-flash")
+    assert g.rows[0][10] == 2 and g.rows[1][10] == 2
+    assert gemini.search_queries_in(OK_PAYLOAD) == 0

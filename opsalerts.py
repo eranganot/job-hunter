@@ -10,6 +10,7 @@ or once ever for a milestone), remembered in app_flags:
   - the sign-up brake turned someone away today.
 Nothing here can fail a request or the scheduler: every check logs and moves on.
 """
+import os
 from datetime import datetime, timezone
 
 AI_STEPS = (50, 80)
@@ -19,6 +20,27 @@ TEST_DOMAIN = "@job-hunter.test"
 # Gemini 2.5 Flash list price for input tokens (most of our tokens are prompt):
 # a floor for the estimate in the message, never used for any decision.
 USD_PER_M_TOKENS = 0.30
+# Today's full cost (costreport.day_cost: tokens, Google queries, 1/30 of every
+# monthly service) above this alerts the owner once a day. Owner's number to
+# set: JH_COST_ALERT_USD_DAY (Railway env); 0 turns it off.
+COST_ALERT_USD_DAY = 20.0
+
+
+def cost_alert_usd_day():
+    raw = (os.environ.get("JH_COST_ALERT_USD_DAY") or "").strip()
+    try:
+        return float(raw) if raw else COST_ALERT_USD_DAY
+    except ValueError:
+        return COST_ALERT_USD_DAY
+
+
+def _day_cost(conn, day):
+    try:
+        import costreport
+        return costreport.day_cost(conn, day)
+    except Exception as exc:
+        print("[opsalerts] WARNING day cost unavailable: %s" % exc)
+        return None
 
 
 def _today():
@@ -107,6 +129,16 @@ def due(conn, ai_usage):
                             "At 100%% every search stops until midnight UTC. To raise it: Railway -> web -> "
                             "Variables -> JH_LLM_GLOBAL_CALLS." % (calls * 100 // cap, f"{calls:,}", f"{cap:,}",
                                                                    tokens * USD_PER_M_TOKENS / 1e6)))
+    limit = cost_alert_usd_day()
+    if limit > 0 and not _seen(conn, "cost_day:%s" % day):
+        dc = _day_cost(conn, day)
+        if dc and dc["usd"] >= limit:
+            out.append(("cost_day:%s" % day,
+                        "Job Hunter has cost $%.2f today so far (UTC day), over your $%.0f alert: Gemini $%.2f, "
+                        "Google searches $%.2f (%s queries), monthly services $%.2f. Admin -> Today -> Running "
+                        "cost has the breakdown. To change the alert: Railway -> web -> Variables -> "
+                        "JH_COST_ALERT_USD_DAY." % (dc["usd"], limit, dc["gemini_usd"], dc["grounding_usd"],
+                                                     f"{dc['queries']:,}", dc["services_usd"])))
     quota = resend_daily_quota(conn)
     paid = quota == "none"          # Resend itself says: no daily cap on this account
     n = real_users(conn)
@@ -174,9 +206,15 @@ def evening_report(conn, ai_usage, kpi=None, disk=None):
     lines = ["Job Hunter today (%s UTC day):" % _today(),
              "- New sign-ups: %d (total real users %d); turned away by the cap: %d"
              % (_signed_up_today(conn), real_users(conn), waitlisted_today(conn)),
-             "- AI calls: %s%s, about $%.0f or more" % (f"{calls:,}", (" of %s" % f"{cap:,}") if cap else "",
-                                                        tokens * USD_PER_M_TOKENS / 1e6),
-             "- Emails sent: %d of Resend's 100 a day" % emails_today(conn)]
+             "- AI calls: %s%s" % (f"{calls:,}", (" of %s" % f"{cap:,}") if cap else ""),
+             "- Emails sent: %d%s" % (emails_today(conn),
+                                      "" if resend_daily_quota(conn) == "none" else " of Resend's 100 a day")]
+    dc = _day_cost(conn, _today())
+    if dc:
+        lines.insert(3, "- Cost today: $%.2f (Gemini $%.2f, Google searches $%.2f for %s queries, monthly "
+                        "services $%.2f)%s" % (dc["usd"], dc["gemini_usd"], dc["grounding_usd"], f"{dc['queries']:,}",
+                                               dc["services_usd"],
+                                               "; not set yet: " + ", ".join(dc["missing"]) if dc["missing"] else ""))
     k = (kpi or {}).get("kpis") or {}
     if k:
         a = k.get("activation_48h") or {}
