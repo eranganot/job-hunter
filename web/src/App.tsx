@@ -787,7 +787,7 @@ function InfoTip({ text }: { text: string }) {
   return (
     <span className="relative inline-flex align-middle" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button type="button" aria-label="What this means" onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-        className="text-gray-500 hover:text-gray-300 focus:outline-none"><Info className="w-3.5 h-3.5" /></button>
+        className="text-gray-400 hover:text-gray-200 focus:outline-none"><Info className="w-3.5 h-3.5" /></button>
       {open && (
         <span role="tooltip" className="absolute z-20 left-1/2 -translate-x-1/2 top-5 w-64 rounded-lg border border-gray-600 bg-gray-900 p-2.5 text-xs font-normal leading-snug text-gray-200 shadow-xl text-left">
           {text}
