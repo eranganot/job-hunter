@@ -19,7 +19,7 @@ cryptography==50.0.2
 
 # ── Ingestion pipeline (multi-source sourcing + fuzzy dedup) ──
 # Unified Pydantic schema that normalizes Big-Tech endpoints vs aggregator APIs
-pydantic>=2.5,<3
+pydantic>=2.14.4,<3
 # Clean HTTP with proxy rotation + retries for the source adapters
 httpx>=0.28.1
 # C-accelerated fuzzy matching for cross-platform deduplication
