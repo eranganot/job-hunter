@@ -35,7 +35,8 @@ WELCOME_UNTIL = timedelta(hours=24)
 QUIET = (22, 8)                        # Israel time: no welcome between 22:00 and 08:00 (email review 6)
 
 # The owner's sign-offs (2026-11-13): Noa signs like a letter; Eran as "The human behind Noa".
-NOA_SIG = "Your personal AI headhunter agent at Job Hunter,\nNoa"
+# Noa's, as the owner set it on 2026-12-14 for every email she sends, by hand or by the app.
+NOA_SIG = "I work for you,\nNoa,\nYour personal AI headhunter at Job Hunter"
 ERAN_SIG = "Eran Ganot\nThe human behind Noa"
 
 

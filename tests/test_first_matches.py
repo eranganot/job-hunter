@@ -2,6 +2,8 @@
 ready (2026-11-12). The first matches are the activation moment."""
 import json
 
+import lifecycle
+
 import pytest
 
 from tests.test_routes import Client, stack, users  # noqa: F401
@@ -59,7 +61,7 @@ def test_the_email_goes_once_in_noas_voice(stack, mails):
     assert app._funnel(uid, "first_search") is False                  # second time: no email path
     (to, subj, body), = [m for m in mails if "Noa" in m[1]]
     assert to == "fm-2@example.test" and subj == "Noa found your first 7 matches"
-    assert body.startswith("Hi Maya,") and "/app" in body and body.rstrip().endswith("at Job Hunter,\nNoa")
+    assert body.startswith("Hi Maya,") and "/app" in body and body.rstrip().endswith(lifecycle.NOA_SIG)
 
 
 def test_an_empty_first_search_says_what_to_change(stack, mails):
@@ -70,7 +72,7 @@ def test_an_empty_first_search_says_what_to_change(stack, mails):
     # Noa owns it (email review 4): not "came back empty", and the link opens the job titles
     assert subj == "I need one more thing from you, Maya"
     assert "came back empty" not in subj + body and "a title or two more" in body
-    assert "/app?view=titles" in body and body.rstrip().endswith("at Job Hunter,\nNoa")
+    assert "/app?view=titles" in body and body.rstrip().endswith(lifecycle.NOA_SIG)
 
 
 def test_the_test_account_gets_no_email(stack, users, mails):

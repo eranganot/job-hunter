@@ -1471,6 +1471,10 @@ def deliver_notification(user_id: int, message: str, url_suffix: str = "", push_
         return results
     dashboard_url = f"{MOBILE_URL}{url_suffix}"
     msg_with_link = repair_mojibake(body) if body else message + f"\n\n\U0001F4F1 Dashboard: {dashboard_url}"
+    if not body and from_noa:
+        # Every message from Noa ends with her sign-off (the owner, 2026-12-14), also the
+        # short ones with no letter of their own (a security code, the apply summary).
+        msg_with_link += "\n\n" + __import__("lifecycle").NOA_SIG
     for channel in channels:
         try:
             if channel == "email" and not email:

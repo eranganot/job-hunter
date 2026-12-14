@@ -38,7 +38,7 @@ def test_every_variant_is_personal_and_signed():
     for p in lifecycle.previews("Maya", "https://job-hunter.work/app"):
         assert p["body"].startswith("Hi Maya,"), p["subject"]
         assert "Stop them here" in p["body"]
-        assert ("Your personal AI headhunter agent at Job Hunter,\nNoa" in p["body"]) == (p["sender"] == "noa")
+        assert ("I work for you,\nNoa,\nYour personal AI headhunter at Job Hunter" in p["body"]) == (p["sender"] == "noa")
         assert ("Eran Ganot\nThe human behind Noa" in p["body"]) == (p["sender"] == "eran")
         assert "beta" not in (p["subject"] + p["body"]).lower()
     assert [p["sender"] for p in lifecycle.previews("", "x") if p["step"] == "day3"] == ["eran", "eran"]
@@ -196,7 +196,7 @@ def test_the_stuck_emails_invite_a_reply():
     for step, st in stuck:
         variant, sender, _subj, body = L.compose(step, "Dana", st, "https://x/app")
         assert sender == "noa" and variant in ("empty", "quiet")
-        assert L.REPLY_INVITE in body and body.rstrip().endswith("Noa"), (step, variant)
+        assert L.REPLY_INVITE in body and body.rstrip().endswith(L.NOA_SIG), (step, variant)
     assert "person on the team" in L.REPLY_INVITE
     # Not on the emails to someone who is doing fine.
     _v, _s, _subj, body = L.compose("day7", "Dana", dict(base, picked=9, approved=3), "https://x/app")
