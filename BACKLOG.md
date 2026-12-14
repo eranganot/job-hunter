@@ -3,7 +3,7 @@
 _Rewritten 2026-10-25; re-validated 2026-11-05; **re-prioritised 2026-11-08 (board-first search next)** (`/api/health` on commit `7c2c4eb` + live route probes).
 The order, detail and "done when" of every open item live in **`EXECUTION_PLAN_NEXT.md`** — this file is the index._
 
-**Live tracker since 2026-11-26: the Claude doc [Job Hunter — Backlog](https://claude.ai/artifact/De2bA2iHaZmuBTou4zxyoz)** (status, owner and priority per item, by horizon: before Day 1, week 1, weeks 2-4, product, ideas, ops, parked). Change status there; this file keeps the detail behind each item.
+**Live tracker since 2026-12-14: Notion, page [Job Hunter HQ](https://app.notion.com/p/4361f2f7c7c38151b03af8782187808a)** - databases [Backlog](https://app.notion.com/p/4361f2f7c7c3813097d0e97e1343e292) (status, owner, score = 2xValue + 2xUrgency - Effort - Risk, plan steps as a checklist per item), Routines, Social & ads and Facebook groups. Change status there; this file keeps the detail behind each item. The Claude doc [Job Hunter — Backlog](https://claude.ai/artifact/De2bA2iHaZmuBTou4zxyoz) (the tracker 2026-11-26 to 2026-12-14) is frozen; a Monday.com trial in between was deleted.
 
 Effort: **S** <½ day · **M** ~1–2 days · **L** multi-day.
 Priority: **P0** security/correctness · **P1** reliability or launch-blocking · **P2** maintainability/launch polish · **P3** features.
