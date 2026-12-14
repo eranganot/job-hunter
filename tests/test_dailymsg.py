@@ -30,7 +30,7 @@ def test_seven_picks_name_the_best_and_say_why():
     assert "And more." not in body
     assert "Product Manager - Payments at Kesef Labs\n\n4 more are waiting." in body     # no reason: no empty line of one
     assert "https://job-hunter.work/app" in body
-    assert body.endswith("Your personal AI headhunter agent at Job Hunter,\nNoa\n\n"
+    assert body.endswith("I work for you,\nNoa,\nYour personal AI headhunter at Job Hunter\n\n"
                          "Choose how I reach you in Settings → Notifications.")
     for old in ("new role(s)", "🎯", "🔗", "Dashboard:", "Job Hunter Notification"):
         assert old not in body and old not in m["push"] and old not in m["subject"]
