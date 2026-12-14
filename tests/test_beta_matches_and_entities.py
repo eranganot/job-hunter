@@ -41,6 +41,7 @@ def test_beta_shows_every_match_premium_keeps_six():
 
 def test_a_beta_search_locks_nothing():
     c = _db(32)
+    c.execute("ALTER TABLE jobs ADD COLUMN setup_penalty INTEGER DEFAULT 0")   # migration 60, part of the rank
     _user(c, 1, "beta")
     for i in range(17):
         _job(c, 1, f"Head of Product {i}", score=90 - i)

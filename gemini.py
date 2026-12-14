@@ -62,7 +62,20 @@ print = _log.make_print(__name__)  # noqa: A001 - see log.py
 
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_MODEL = "gemini-2.5-flash"
+# The model is named here and nowhere else (2026-12-13). It used to be
+# "gemini-2.5-flash", which Google started redirecting to gemini-3.5-flash-lite
+# on 2026-12-01 without a word to this app: the bill changed model, the ledger
+# kept saying 2.5, and the 3.x per-search-query grounding price arrived with it.
+# Owner's choice: 3.5 Flash-Lite, pinned. JH_GEMINI_MODEL overrides it (Railway
+# env, no deploy) - for a rollback or a measured comparison, not a habit.
+PINNED_MODEL = "gemini-3.5-flash-lite"
+
+
+def default_model() -> str:
+    return (os.environ.get("JH_GEMINI_MODEL") or "").strip() or PINNED_MODEL
+
+
+DEFAULT_MODEL = PINNED_MODEL   # kept for importers; generate() reads default_model()
 
 _LOCK = threading.RLock()
 _DAY = ""                      # UTC day the counters below describe
@@ -73,6 +86,11 @@ _SYNC_EVERY = 30               # seconds; see the multi-instance note above
 _ALERTED: set = set()          # (day, scope) already alerted on, so one breach
                                # does not send one notification per blocked call
 
+_SERVED: dict = {}             # (asked, served) -> calls today: what Google
+                               # actually ran, from each response's modelVersion
+_SERVED_WARNED: set = set()    # (asked, served) pairs already reported
+_GROUNDED = {"calls": 0, "searched": 0, "queries": 0}   # today: calls sent with the
+                               # google_search tool, how many ran >= 1 Google query
 _PENDING: list = []            # rows the ledger could not write yet
 _MAX_PENDING = 500
 
@@ -215,6 +233,8 @@ def _roll_day_locked(day: str):
     _GLOBAL = {"calls": 0, "tokens": 0}
     _PER_USER = {}
     _LAST_SYNC = 0.0
+    _SERVED.clear()
+    _GROUNDED.update({"calls": 0, "searched": 0, "queries": 0})
 
 
 def _sync_locked(day: str, force: bool = False):
@@ -256,7 +276,16 @@ def usage(user_id: int | None = None) -> dict:
         if day != _DAY:
             _roll_day_locked(day)
         _sync_locked(day)
-        out = {"day": day, "global": dict(_GLOBAL), "limits": limits(), "billing": billing_status()}
+        out = {"day": day, "global": dict(_GLOBAL), "limits": limits(), "billing": billing_status(),
+               "model": default_model(),
+               # What Google ran today, by what we asked for: {"asked -> served": calls}.
+               # Equal names on both sides is the normal case; anything else is a
+               # silent swap like the 2026-12-01 redirect.
+               "served": {"%s -> %s" % k: v for k, v in sorted(_SERVED.items())},
+               # Calls that offered Google Search and how many used it: a model
+               # that answers grounded prompts from memory runs 0 queries (and
+               # its links are invented) - visible here, not only on the bill.
+               "grounding": dict(_GROUNDED)}
         if user_id is not None:
             out["user"] = dict(_PER_USER.get(int(user_id), {"calls": 0, "tokens": 0}))
         return out
@@ -448,7 +477,7 @@ def check(user_id: int | None = None, cost: int = 1):
 
 
 def _record(user_id, purpose, model, prompt_tokens, output_tokens, total_tokens,
-            ok=True, error="", latency_s=0.0):
+            ok=True, error="", latency_s=0.0, search_queries=0):
     try:  # PostHog LLM analytics: metadata only (analytics.ai_generation), never raises
         import analytics
         analytics.ai_generation(user_id, purpose, model, prompt_tokens, output_tokens, latency_s,
@@ -467,7 +496,7 @@ def _record(user_id, purpose, model, prompt_tokens, output_tokens, total_tokens,
             cur["tokens"] += int(total_tokens or 0)
     row = (day, user_id, purpose, model, 1, int(prompt_tokens or 0),
            int(output_tokens or 0), int(total_tokens or 0), 1 if ok else 0,
-           (error or "")[:300])
+           (error or "")[:300], int(search_queries or 0))
     _flush(row)
 
 
@@ -513,6 +542,67 @@ def _usage_from(result: dict) -> tuple:
     return int(p or 0), int(o or 0), int(t or 0)
 
 
+def _offers_search(body) -> bool:
+    tools = body.get("tools") if isinstance(body, dict) else None
+    return any(isinstance(t, dict) and ("google_search" in t or "googleSearch" in t) for t in (tools or []))
+
+
+def search_queries_in(result: dict) -> int:
+    """Google Search queries Gemini ran for this response (grounding).
+
+    Gemini 3.x bills grounding per QUERY ($14 / 1,000 past 5,000 free a month),
+    and one grounded prompt can run several; the response lists them in
+    groundingMetadata.webSearchQueries. Before 2026-12-13 nothing counted them,
+    and they were ~70% of the bill.
+    """
+    n = 0
+    for cand in (result or {}).get("candidates") or []:
+        gm = (cand or {}).get("groundingMetadata") or {}
+        n += len(gm.get("webSearchQueries") or [])
+    return n
+
+
+def _served_model(result: dict, asked: str) -> str:
+    """The model Google says it ran (`modelVersion`), else the one we asked for.
+
+    Recorded in the ledger instead of the requested name, so cost is priced on
+    what was billed. A mismatch is logged as an ERROR once per pair per process,
+    which reaches Sentry: the 2026-12-01 redirect changed the bill for twelve
+    days before anyone looked.
+    """
+    served = str((result or {}).get("modelVersion") or "").strip() or asked
+    norm = served.split("/")[-1]
+    key = (asked, norm)
+    with _LOCK:
+        _SERVED[key] = _SERVED.get(key, 0) + 1
+        first = key not in _SERVED_WARNED
+        _SERVED_WARNED.add(key)
+    if first and not (norm == asked or norm.startswith(asked + "-")):
+        print("[gemini] ERROR asked for %s but Google ran %s - the model was swapped; "
+              "cost and quality now follow %s" % (asked, norm, norm))
+    return norm
+
+
+def thinking_for(model: str, body: dict) -> dict:
+    """Translate the 2.5-era thinkingBudget to a 3.x thinkingLevel.
+
+    Every call site sends generationConfig.thinkingConfig = {thinkingBudget: 0}
+    ("no thinking", which 2.5 Flash honoured). Gemini 3 models are controlled by
+    thinkingLevel; their "no thinking" is "minimal" (3.5 Flash-Lite's default).
+    Done here, once, so the ten call sites keep their bodies.
+    """
+    if not str(model).startswith("gemini-3"):
+        return body
+    gc = body.get("generationConfig") if isinstance(body, dict) else None
+    tc = gc.get("thinkingConfig") if isinstance(gc, dict) else None
+    if not isinstance(tc, dict) or "thinkingBudget" not in tc:
+        return body
+    budget = tc.pop("thinkingBudget")
+    if "thinkingLevel" not in tc:
+        tc["thinkingLevel"] = "minimal" if not budget else ("low" if int(budget) <= 2048 else "high")
+    return body
+
+
 def api_key(explicit: str = "") -> str:
     return (explicit
             or os.environ.get("GEMINI_API_KEY", "")
@@ -520,7 +610,7 @@ def api_key(explicit: str = "") -> str:
 
 
 def generate(body, *, purpose: str, user_id: int | None = None,
-             key: str = "", model: str = DEFAULT_MODEL,
+             key: str = "", model: str | None = None,
              timeout: int = 90, retries: int = 4) -> dict:
     """POST one generateContent request. The ONLY way this app calls Gemini.
 
@@ -531,6 +621,7 @@ def generate(body, *, purpose: str, user_id: int | None = None,
     Retries 429/500/503 with exponential backoff, honouring Retry-After. This
     was app._gemini_generate, which only three of the ten call sites used.
     """
+    model = model or default_model()
     if user_id is None:
         user_id = current_user()
     # Staging tests (C12): answer locally, still metered by the ceilings.
@@ -556,9 +647,14 @@ def generate(body, *, purpose: str, user_id: int | None = None,
     check(user_id=user_id)
 
     if isinstance(body, (bytes, bytearray)):
+        try:
+            body = json.loads(bytes(body).decode("utf-8"))
+        except ValueError:
+            pass                      # not JSON: send as given
+    if isinstance(body, (bytes, bytearray)):
         data = bytes(body)
     else:
-        data = json.dumps(body).encode("utf-8")
+        data = json.dumps(thinking_for(model, body)).encode("utf-8")
     # JH-2: the key travels in the x-goog-api-key header, not ?key= - a URL
     # lands in exception messages and Sentry's http breadcrumbs.
     url = "%s/%s:generateContent" % (API_BASE, model)
@@ -573,7 +669,14 @@ def generate(body, *, purpose: str, user_id: int | None = None,
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
             p, o, t = _usage_from(result)
-            _record(user_id, purpose, model, p, o, t, ok=True, latency_s=time.time() - _t0)
+            nq = search_queries_in(result)
+            if _offers_search(body):
+                with _LOCK:
+                    _GROUNDED["calls"] += 1
+                    _GROUNDED["searched"] += 1 if nq else 0
+                    _GROUNDED["queries"] += nq
+            _record(user_id, purpose, _served_model(result, model), p, o, t, ok=True,
+                    latency_s=time.time() - _t0, search_queries=nq)
             return result
         except urllib.error.HTTPError as e:
             last = e
@@ -623,4 +726,5 @@ def reset_for_tests():
         _roll_day_locked("")
         _BILLING.update({"paused_until": 0.0, "since": "", "last_error": "", "skipped": 0, "trips": 0})
         _ALERTED.clear()
+        _SERVED_WARNED.clear()
         del _PENDING[:]

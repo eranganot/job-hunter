@@ -12,6 +12,7 @@ Both degrade cleanly: no token / library missing → SKIPPED, never a crash.
 from __future__ import annotations
 
 from .base import SourceAdapter, AdapterStatus, AdapterResult
+import jobtype
 from ..models import JobSource, SourceTier, SourceCategory, ApplyType, _coerce_date
 from ..config import config
 
@@ -48,6 +49,7 @@ class ApifyAdapter(SourceAdapter):
                 continue
             for it in items[: query.limit_per_source]:
                 out.append(self._mk(
+                    employment_type=jobtype.declared_in(it),
                     title=it.get("title") or it.get("positionName") or it.get("job_title") or "",
                     company=it.get("company") or it.get("companyName") or "",
                     location=it.get("location") or "",
@@ -119,6 +121,7 @@ class JobSpyAdapter(SourceAdapter):
         for r in records[: query.limit_per_source]:
             site = (r.get("site") or "").lower()
             out.append(self._mk(
+                employment_type=jobtype.declared_in(r),
                 title=r.get("title", ""),
                 company=r.get("company") or "",
                 location=str(r.get("location") or ""),

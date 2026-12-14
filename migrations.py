@@ -16,6 +16,7 @@ db.init_db() has always created - moved here verbatim, not rewritten.
 Phase 2b adds the Postgres dialect; the two introspection helpers below are the
 only place that needs to know which engine it is talking to.
 """
+import json
 import re
 
 import dbdriver
@@ -1418,6 +1419,98 @@ def m0055_trial_marks(conn):
     conn.commit()
 
 
+def m0056_job_types(conn):
+    """Full-time / part-time / temporary (2026-12-07, jobtype.py): the user's choice
+    ('[]' = any type, which is where every existing user stays), and what a paid
+    source says about a pooled job. Idempotent."""
+    if not _has_column(conn, "user_profiles", "job_types"):
+        conn.execute("ALTER TABLE user_profiles ADD COLUMN job_types TEXT DEFAULT '[]'")
+    if not _has_column(conn, "paid_pool_jobs", "employment_type"):
+        conn.execute("ALTER TABLE paid_pool_jobs ADD COLUMN employment_type TEXT")
+    conn.commit()
+
+
+def m0057_trial_verdict_backfill(conn):
+    """Gate B count (2026-12-07): Greenhouse and Lever sends before extension 0.11.5
+    came in without the extension's verdict - it was worked out on the form page and
+    lost when the site moved to its confirmation page. Each such attempt takes the
+    last verdict the extension traced for that job before the attempt was recorded.
+    Owner approved the backfill 2026-12-07. Only fills empty verdicts; idempotent."""
+    rows = conn.execute(
+        "SELECT id, user_id, job_id, created_at FROM device_attempts "
+        "WHERE verdict_sure IS NULL AND job_id IS NOT NULL").fetchall()
+    for r in rows:
+        aid, uid, jid, at = r[0], r[1], r[2], r[3]
+        t = conn.execute(
+            "SELECT data FROM device_traces WHERE user_id=? AND job_id=? AND step='verdict' "
+            "AND created_at <= ? ORDER BY id DESC LIMIT 1", (uid, jid, at)).fetchone()
+        if not t:
+            continue
+        try:
+            v = json.loads(t[0] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(v, dict) or "sure" not in v:
+            continue
+        reasons = [str(x)[:160] for x in (v.get("reasons") or [])][:12]
+        conn.execute("UPDATE device_attempts SET verdict_sure=?, verdict_reasons=? WHERE id=? AND verdict_sure IS NULL",
+                     (1 if v.get("sure") else 0, json.dumps(reasons), aid))
+    conn.commit()
+
+
+def m0058_beta_searches_daily(conn):
+    """Every Beta account searches daily (the owner, 8 Dec 2026: "YES!!! ASAP").
+    Sign-up stored 'weekly' (Tuesday) for everyone but the admin, so on 7 Dec only 9
+    of 79 users had any search. A weekly choice made on purpose cannot be told from
+    the default, so those move too; Settings can set it back. Other plans are left
+    alone. Idempotent."""
+    conn.execute("UPDATE user_profiles SET schedule_frequency='daily' "
+                 "WHERE COALESCE(schedule_frequency, 'weekly') = 'weekly' "
+                 "AND user_id IN (SELECT id FROM users WHERE plan='beta')")
+
+
+def m0059_daily_letter_by_email(conn):
+    """Noa's daily letter goes by email to every account that never chose a channel
+    (9 Dec 2026). The default was 'none', so the letter reached only web push, which
+    5 of ~100 users turned on: users had their search every morning and heard nothing
+    (a user's email that day: "Noa is supposed to send jobs every morning?").
+    A 'none' chosen on purpose cannot be told from the default (same as m0058), so
+    those move too; Settings turns it off. With no notification address set the
+    letter goes to the sign-up address (app._email_target). Accounts that opted out of Noa's emails
+    (lifecycle_opt_out), the test account and accounts being deleted are left alone.
+    Channels already chosen (email, Telegram) are left as they are.
+    Idempotent."""
+    conn.execute(
+        "UPDATE user_profiles SET notification_channel='email' "
+        "WHERE TRIM(COALESCE(notification_channel, 'none')) IN ('', 'none') "
+        "AND user_id IN (SELECT id FROM users WHERE COALESCE(lifecycle_opt_out, 0)=0 "
+        "AND delete_after IS NULL AND email NOT LIKE '%@job-hunter.test' "
+        "AND COALESCE(email, '') <> '')")
+
+
+def m0060_work_setup(conn):
+    """Work setup - on-site / hybrid / remote (owner, 2026-12-12, worksetup.py): the
+    user's choice ('[]' = any, where every existing user stays), each job's setup
+    ('' = not stated) and the rank points a job that states none loses when the
+    user did not pick on-site. Idempotent."""
+    if not _has_column(conn, "user_profiles", "work_setups"):
+        conn.execute("ALTER TABLE user_profiles ADD COLUMN work_setups TEXT DEFAULT '[]'")
+    if not _has_column(conn, "jobs", "work_setup"):
+        conn.execute("ALTER TABLE jobs ADD COLUMN work_setup TEXT")
+    if not _has_column(conn, "jobs", "setup_penalty"):
+        conn.execute("ALTER TABLE jobs ADD COLUMN setup_penalty INTEGER DEFAULT 0")
+    conn.commit()
+
+
+def m0061_llm_search_queries(conn):
+    """Google Search queries per Gemini call (2026-12-13). Gemini 3.x bills
+    grounding per query; the ledger counted tokens only, so ~70% of the bill was
+    invisible to the running cost. Existing rows: 0 (not counted then)."""
+    if not _has_column(conn, "llm_usage", "search_queries"):
+        conn.execute("ALTER TABLE llm_usage ADD COLUMN search_queries INTEGER DEFAULT 0")
+    conn.commit()
+
+
 MIGRATIONS = [
     (1, "baseline_schema",              m0001_baseline),
     (2, "column_additions",             m0002_column_additions),
@@ -1474,6 +1567,12 @@ MIGRATIONS = [
     (53, "pick_links",                  m0053_pick_links),
     (54, "device_queue",                m0054_device_queue),
     (55, "trial_marks",                 m0055_trial_marks),
+    (56, "job_types",                   m0056_job_types),
+    (57, "trial_verdict_backfill",      m0057_trial_verdict_backfill),
+    (58, "beta_searches_daily",         m0058_beta_searches_daily),
+    (59, "daily_letter_by_email",       m0059_daily_letter_by_email),
+    (60, "work_setup",                  m0060_work_setup),
+    (61, "llm_search_queries",          m0061_llm_search_queries),
 ]
 
 

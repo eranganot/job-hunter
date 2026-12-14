@@ -166,8 +166,9 @@ def stack():
     # modules created that order and broke four tests that had never touched
     # this fixture. Proven 2026-09-15 by running the three files together.
     _saved = {name: getattr(app_module, name)
-              for name in ("notify_admin_new_user", "deliver_notification")}
+              for name in ("notify_admin_new_user", "notify_admin_user_back", "deliver_notification")}
     app_module.notify_admin_new_user = lambda **_kw: None
+    app_module.notify_admin_user_back = lambda **_kw: None
     app_module.deliver_notification = lambda *_a, **_kw: None
 
     srv = _Server(("127.0.0.1", 0), app_module.Handler)

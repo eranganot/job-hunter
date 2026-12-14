@@ -266,6 +266,7 @@
       const all = [...new Set(((verdict && verdict.reasons) || []).concat(r))];
       verdict = {sure: !all.length, reasons: all};
       trace('verdict', verdict);
+      ask({type: 'verdict', verdict});   // kept by bg: the report may come from the confirmation page
     };
     judge(q1);
     const verdictLine = () => verdict.sure ? ' Would have sent it on its own.' :

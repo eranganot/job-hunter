@@ -112,7 +112,7 @@ def unsubscribe_url(base: str, user_id: int) -> str:
 
 
 # ── what we know about the user ─────────────────────────────────────────────
-_RANK = "COALESCE(match_score, 0) - COALESCE(feedback_penalty, 0)"
+_RANK = "COALESCE(match_score, 0) - COALESCE(feedback_penalty, 0) - COALESCE(setup_penalty, 0)"
 
 
 def user_state(conn, user_id: int, now: datetime | None = None) -> dict:

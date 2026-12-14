@@ -19,10 +19,12 @@ if __name__ == "__main__":
     _sys.modules.setdefault("app", _sys.modules["__main__"])
 
 import analytics
+import zeropicks
 import hmac
 import html as html_lib
 import json
 import os
+import math
 import re
 import shutil
 import socket
@@ -52,6 +54,7 @@ import schedlock
 import paidpool
 import gemini
 import jobqueue
+import jobtype
 import searchcache
 import opsalerts
 import fakeai
@@ -390,11 +393,28 @@ def _save_marketing(user_id, granted: bool, source: str) -> bool:
         return False
 
 
+def _login_page(error_html: str, attr: dict) -> str:
+    """The sign-in page. Where the visitor came from (utm, Noa variant) rides on its
+    Google button and its "Create one" link, because Google sign-in from here creates
+    an account for a new address (2026-12-08: those sign-ups had arrived with no source)."""
+    page = LOGIN_HTML.replace("{error_block}", error_html)
+    attr = dict(analytics.clean_attribution(attr), entry="login")
+    q = html_lib.escape(analytics.encode_attribution(attr), quote=True)
+    page = page.replace('href="/auth/google/start"', 'href="/auth/google/start?%s"' % q, 1)
+    reg = dict(attr); reg.pop("entry", None)
+    if reg:
+        page = page.replace('<a href="/register">Create one</a>',
+                            '<a href="/register?%s">Create one</a>'
+                            % html_lib.escape(analytics.encode_attribution(reg), quote=True), 1)
+    return page
+
+
 def _register_page(error_html: str, attr: dict, marketing_ticked: bool = False) -> str:
     """The sign-up form, carrying where the visitor came from (utm_*, ref, the
     landing page's Noa variant) as hidden fields and on the Google link. After
     an error the offers box keeps the visitor's own answer (it starts unticked)."""
     page = REGISTER_HTML.replace("{error_block}", error_html)
+    attr = dict(analytics.clean_attribution(attr), entry="register")
     if marketing_ticked:
         page = page.replace('id="mkt" onchange', 'id="mkt" checked onchange', 1)
     if attr:
@@ -659,7 +679,10 @@ def _signups_health():
         try:
             return {"mode": mode, "daily_cap": cap, "today": auth.signups_today(conn),
                     "waitlist": auth.waitlist_count(conn), "users": opsalerts.real_users(conn),
-                    "emails_today": opsalerts.emails_today(conn)}
+                    "emails_today": opsalerts.emails_today(conn),
+                    # Resend's own word on today's last send: a number = free plan
+                    # (used today), "none" = no daily cap (paid), null = no send yet
+                    "resend_daily_quota": opsalerts.resend_daily_quota(conn)}
         finally:
             conn.close()
     except Exception as e:
@@ -865,6 +888,7 @@ def send_email(to_addr: str, subject: str, body: str, reply_to: str = "", as_noa
             _ec = database.get_db()
             try:
                 opsalerts.count_email(_ec)
+                opsalerts.note_quota(_ec, result.get("http_headers"))
             finally:
                 _ec.close()
         except Exception as _ece:
@@ -1175,6 +1199,53 @@ def _notify_status(user_id) -> dict:
     return st
 
 
+def _notify_empty_day(user_id):
+    """"I searched today and found nothing new" (the owner, 8 Dec 2026: an empty day
+    looked exactly like a search that never ran). Push and chat channels, no email;
+    at most once a day, and not on a day that already brought picks."""
+    import dailymsg
+    today = israel_now().strftime("%Y-%m-%d")
+    c = database.get_db()
+    try:
+        if entitlements.released_today(c, user_id) or _scheduler_already_ran(
+                user_id, "empty_day_notice", today, conn=c):
+            return None
+        row = c.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+        later = c.execute("SELECT COUNT(*) FROM jobs WHERE user_id=? AND status='deferred'",
+                          (user_id,)).fetchone()[0]
+    finally:
+        c.close()
+    name = ((row["name"] if row else "") or "").strip()
+    m = dailymsg.no_picks(name.split()[0] if name else "", MOBILE_URL.rstrip("/") + "/app", later=later)
+    database.log_activity(user_id, "empty_day_notice", "Told the user today's search found nothing new")
+    return deliver_notification(user_id, m["push"], url_suffix=home_url(), subject=m["subject"],
+                                body=m["body"], email=False)
+
+
+def _finish_empty_search(user_id, by_user) -> None:
+    """A search that came back with no jobs at all. Until 8 Dec 2026 it just returned,
+    so picks waiting in the reserve came out only when the app was next opened, and
+    unannounced. They are released and announced here; none = the empty-day message."""
+    c = database.get_db()
+    try:
+        first = c.execute("SELECT 1 FROM activity_log WHERE user_id=? AND event_type='jobs_searched' LIMIT 1",
+                          (user_id,)).fetchone() is None
+        user = dict(c.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+        released = entitlements.release(c, user, by_user=by_user) if entitlements.daily_cap(user) is not None else []
+        info = [{"title": r["title"], "company": r["company"], "url": r["url"], "url_ok": r["url_verified"]}
+                for r in (c.execute("SELECT title, company, url, url_verified FROM jobs WHERE id IN (%s)"
+                                    % ",".join("?" * len(released)), [i for i, _u in released]).fetchall()
+                          if released else [])]
+    finally:
+        c.close()
+    database.log_activity(user_id, "jobs_searched", "Search returned no new results"
+                          + (f"; {len(released)} pick(s) released from the reserve" if released else ""))
+    try:
+        _notify_search_result(user_id, len(released), info, by_user=by_user, first_search=first)
+    except Exception as exc:
+        print(f"[run-search] ERROR the search notification failed: {exc}")
+
+
 def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0, by_user=False,
                           first_search=False, admin_lines=()):
     """What the user hears when a search ends (rewritten 2026-11-15, dailymsg.py).
@@ -1183,8 +1254,9 @@ def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0
     WhatsApp) with up to three picks and why each fits. The first search sends no
     email here: "Noa found your first matches" has gone. A search the USER started
     brings its own picks (up to 7, on top of today's - 2026-11-16): "I found N
-    more", push and chat channels, no email - they are in the app. Nothing new,
-    or a run that only fed the reserve: nothing. Link re-check counts
+    more", push and chat channels, no email - they are in the app. A scheduled search
+    with nothing new says so (_notify_empty_day, 2026-12-08); a run that only fed the
+    reserve, or an empty search the user started: nothing. Link re-check counts
     (`admin_lines`) are added only to an admin's own letter. Returns the
     deliver_notification result, or None when nothing was sent."""
     import dailymsg
@@ -1199,13 +1271,16 @@ def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0
                      % ",".join("?" * len(urls))) + "ORDER BY " + entitlements._RANK + " DESC LIMIT 3",
                     [user_id] + urls).fetchall() if urls else [])]
                 row = c.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+                # Jobs saved for later get a line in the letter (8 Dec 2026, dailymsg.later_line).
+                later = c.execute("SELECT COUNT(*) FROM jobs WHERE user_id=? AND status='deferred'",
+                                  (user_id,)).fetchone()[0]
             finally:
                 c.close()
             if not top:
                 top = [(i.get("title"), i.get("company"), "") for i in new_jobs_info[:3]]
             name = ((row["name"] if row else "") or "").strip()
             m = (dailymsg.more_picks if by_user else dailymsg.new_picks)(
-                name.split()[0] if name else "", top, inserted, MOBILE_URL.rstrip("/") + "/app")
+                name.split()[0] if name else "", top, inserted, MOBILE_URL.rstrip("/") + "/app", later=later)
             push, subject, body = m["push"], m["subject"], m["body"]
         except Exception as exc:
             print(f"[run-search] ERROR could not write Noa's message, sending the short one: {exc}")
@@ -1215,12 +1290,54 @@ def _notify_search_result(user_id, inserted, new_jobs_info, locked_n=0, held_n=0
             body += f"\n\n+{locked_n} more found - upgrade your plan to see them."
     elif locked_n:
         push = f"{locked_n} new match(es) found - upgrade your plan to see them"
+    elif not held_n and not by_user and not first_search:
+        return _notify_empty_day(user_id)
     if not push:
         return None
     if body and admin_lines and _is_admin_id(user_id):
         body += "\n\n--\nAdmin only: " + " ".join(admin_lines)
     return deliver_notification(user_id, push, url_suffix=home_url() + "#new", subject=subject, body=body,
                                 email=bool(body) and not first_search and not by_user)
+
+
+def _alert_zero_first_search(user_id) -> None:
+    """A new user's first search kept nothing: tell the owner, once per user
+    (8 Dec 2026 - 11 users got 0 first picks and nothing said so)."""
+    try:
+        admin_id, how = admin_alert_target()
+        if admin_id is None:
+            print(f"[zero-picks] ERROR no admin to alert: {how}")
+            return
+        c = database.get_db()
+        try:
+            key = "zero_first_search:%s" % int(user_id)
+            if c.execute("SELECT 1 FROM app_flags WHERE key=?", (key,)).fetchone():
+                return
+            c.execute("INSERT OR REPLACE INTO app_flags (key, value) VALUES (?, ?)",
+                      (key, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")))
+            c.commit()
+        finally:
+            c.close()
+        g = zeropicks.last(user_id) or {}
+        msg = ("New user %s: first search kept 0 picks (relevance gate dropped %s: title %s, location %s, both %s). "
+               "Admin → /api/admin/zero-picks" % (user_id, g.get("dropped", 0), g.get("title", 0),
+                                                 g.get("location", 0), g.get("both", 0)))
+        print("[zero-picks] " + msg)
+        deliver_notification(admin_id, "\u26a0\ufe0f " + msg, url_suffix=home_url(), from_noa=False)
+    except Exception as e:
+        print(f"[zero-picks] ERROR alert not sent: {e}")
+
+
+def _rerun_search(user_id, why: str) -> bool:
+    """Queue a daily-style search for one user now (8 Dec 2026, zero-picks fix).
+    Its picks go out like the day's: push + Noa's letter. Never raises."""
+    try:
+        ok = bool(jobqueue.enqueue(int(user_id), "search", cap=False, priority=jobqueue.PRIORITY_USER))
+        print("[zero-picks] search for user %s queued=%s (%s)" % (user_id, ok, why))
+        return ok
+    except Exception as e:
+        print(f"[zero-picks] ERROR search for user {user_id} not queued: {e}")
+        return False
 
 
 def _is_admin_id(user_id) -> bool:
@@ -1259,6 +1376,23 @@ _CHANNEL_MISSING_TEXT = {
 }
 
 
+def _email_target(values) -> str:
+    """Where the email channel sends: the address set in Settings -> Notifications
+    (user_profiles.email_address), else the account's sign-up address
+    (`account_email`, joined in by deliver_notification and save-notifications).
+    Since 9 Dec 2026 new accounts have the email channel on with no address of
+    their own: Noa's daily letter had reached only the 5 users who turned web push
+    on. `values`: a dict or a DB row."""
+    for key in ("email_address", "account_email"):
+        try:
+            v = str(values[key] or "").strip()
+        except (KeyError, IndexError):
+            v = ""
+        if v:
+            return v
+    return ""
+
+
 def _channel_missing(channel: str, values) -> str:
     """'' when `channel` has what it needs in `values` (a dict or a DB row),
     else the sentence saying what is missing."""
@@ -1267,6 +1401,9 @@ def _channel_missing(channel: str, values) -> str:
             return str(values[key] or "").strip()
         except (KeyError, IndexError):
             return ""
+    if channel == "email":
+        # The notification address, else the sign-up address (9 Dec 2026).
+        return "" if _email_target(values) else _CHANNEL_MISSING_TEXT[channel]
     for key in _CHANNEL_NEEDS.get(channel, ()):
         if not _v(key):
             return _CHANNEL_MISSING_TEXT[channel]
@@ -1303,7 +1440,8 @@ def deliver_notification(user_id: int, message: str, url_suffix: str = "", push_
     conn = database.get_db()
     try:
         p = conn.execute(
-            "SELECT * FROM user_profiles WHERE user_id=?", (user_id,)
+            "SELECT p.*, u.email AS account_email FROM user_profiles p JOIN users u ON u.id = p.user_id "
+            "WHERE p.user_id=?", (user_id,)
         ).fetchone()
     finally:
         conn.close()
@@ -1356,7 +1494,7 @@ def deliver_notification(user_id: int, message: str, url_suffix: str = "", push_
                 send_whatsapp(p["twilio_account_sid"], p["twilio_auth_token"],
                               p["whatsapp_number"], msg_with_link)
             elif channel == "email":
-                send_email(to_addr=p["email_address"], subject=subject or "Job Hunter Notification",
+                send_email(to_addr=_email_target(p), subject=subject or "Job Hunter Notification",
                            body=msg_with_link, as_noa=True)
             else:
                 continue
@@ -1518,17 +1656,39 @@ def _alert_admin_on_signup(user_id, email, name, provider):
     globals()["notify_admin_new_user"](new_user_email=email, new_user_name=name, provider=provider)
 
 
+def notify_admin_user_back(user_email: str, user_name: str, how: str = ""):
+    """The owner hears when a disabled account switches itself back on (2026-12-13)."""
+    admin_id, why = admin_alert_target()
+    if admin_id is None:
+        print(f"[admin-notify] ERROR no one to alert about returning user {user_email}: {why}")
+        return
+    display = user_name or user_email
+    message = (f"\U0001F504 Account back on: {display} ({user_email}) was disabled and has signed in "
+               f"again ({how}). The account is active again.")
+    try:
+        res = deliver_notification(admin_id, message, url_suffix=home_url(), from_noa=False)
+        print(f"[admin-notify] returning user {user_email}: {res}")
+    except Exception as e:
+        print(f"[admin-notify] ERROR delivery failed for returning user {user_email}: {e}")
+
+
+@auth.on_user_reactivated
+def _alert_admin_on_return(user_id, email, name, how):
+    globals()["notify_admin_user_back"](user_email=email, user_name=name, how=how)
+
+
 _LLM_PRUNED_ON = [""]
 
 
-def _llm_ledger_write(day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error):
+def _llm_ledger_write(day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error,
+                      search_queries=0):
     """One row per Gemini call. Called by gemini.py, which never imports this."""
     conn = database.get_db()
     try:
         conn.execute(
             "INSERT INTO llm_usage (day, user_id, purpose, model, calls, prompt_tokens, "
-            "output_tokens, total_tokens, ok, error) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error))
+            "output_tokens, total_tokens, ok, error, search_queries) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (day, user_id, purpose, model, calls, ptok, otok, ttok, ok, error, int(search_queries or 0)))
         conn.commit()
     finally:
         conn.close()
@@ -1847,6 +2007,31 @@ def _scheduled_search_pending(user_id, now_utc=None, conn=None) -> bool:
     return not _scheduler_already_ran(user_id, 'jobs_searched', now.strftime('%Y-%m-%d'), conn=conn)
 
 
+# Picks are READY by the user's hour (8 Dec 2026). Searches used to start at the hour:
+# with 91 users at 11:00 the last one ended at 12:22 and the owner's started at 12:04.
+# The batch now starts early enough to finish by the hour, sized by how many users
+# share it: measured 8 Dec, 91 searches took 82 minutes on 3 workers, 0.9 each.
+SEARCH_MINUTES_PER_USER = 0.95
+SEARCH_LEAD_MAX = 150        # never more than 2.5 hours early
+
+
+def _search_lead_minutes(n_users: int) -> int:
+    """How many minutes before the hour a batch of n searches starts."""
+    if n_users <= 0:
+        return 0
+    return min(SEARCH_LEAD_MAX, int(math.ceil(n_users * SEARCH_MINUTES_PER_USER)) + 4)
+
+
+def _search_window_open(now, search_hour, lead: int) -> bool:
+    """From `lead` minutes before the hour until the hour ends. Never before midnight:
+    "already searched today" is counted per Israel day."""
+    if search_hour is None:
+        return False
+    minute = now.hour * 60 + now.minute
+    at = int(search_hour) * 60
+    return max(0, at - int(lead)) <= minute < at + 60
+
+
 def scheduler_enabled() -> bool:
     """JH-7 (2026-11-05): JH_SCHEDULER_ENABLED=0 turns the clock off on this box.
     Staging runs on a seeded copy of production's users, so its scheduler ran
@@ -1879,6 +2064,14 @@ def _check_scheduled_jobs() -> None:
                 "WHERE u.is_active = 1"
             ).fetchall()
             conn.close()
+            # How many searches share each hour today: that sets how early they start.
+            _batch = {}
+            for row in rows:
+                _f, _d = _plan_search_schedule(
+                    row[3] or 'daily', row[4],
+                    {"role": row[8], "plan": row[9], "plan_until": row[10], "plan_after": row[11]})
+                if row[1] is not None and _search_runs_today(_f, _d, row[6], row[12], now.weekday()):
+                    _batch[row[1]] = _batch.get(row[1], 0) + 1
             for row in rows:
                 uid, sh, ah = row[0], row[1], row[2]
                 freq = row[3] or 'daily'
@@ -1892,8 +2085,9 @@ def _check_scheduled_jobs() -> None:
                 # Skip weekends if weekdays_only
                 if wo and cur_dow >= 5:
                     continue
-                # Search: check hour + frequency/day
-                if current_hour == sh and not _scheduler_already_ran(uid, 'jobs_searched', today):
+                # Search: check the window before the hour + frequency/day
+                if (_search_window_open(now, sh, _search_lead_minutes(_batch.get(sh, 0)))
+                        and not _scheduler_already_ran(uid, 'jobs_searched', today)):
                     # Paused for inactivity (inactive.py): no scheduled search, no Gemini
                     # spend, until the user comes back.
                     run_search = _search_runs_today(freq, s_dow, wo, row[12], cur_dow)
@@ -1902,7 +2096,7 @@ def _check_scheduled_jobs() -> None:
                         # no run (and no 1,800-job scoring of nothing). The app asks
                         # for one; adding it starts the first search (_start_first_search).
                         run_search = False
-                        if now.minute == 0:
+                        if now.minute == 0 and current_hour == sh:
                             print(f'[scheduler] user {uid} has no CV and no job titles; search skipped')
                     if run_search:
                         # Enqueued, not spawned: the queue's one-run-per-user rule
@@ -1911,7 +2105,7 @@ def _check_scheduled_jobs() -> None:
                         # redeploy instead of vanishing with the process.
                         try:
                             if jobqueue.enqueue(uid, "search"):
-                                print(f'[scheduler] Queued search for user {uid} at hour {sh}')
+                                print(f'[scheduler] Queued search for user {uid}, to be ready by {sh}:00')
                             else:
                                 print(f'[scheduler] Search already in flight for user {uid}; skipped')
                         except jobqueue.DailyCapReached as _cap:
@@ -2104,6 +2298,28 @@ def _run_fit_survey(now=None) -> dict | None:
         return None
 
 
+def _run_later_reminders(now=None) -> dict | None:
+    """Weekly "you saved N jobs for later" from Noa (laterlist.py, 8 Dec 2026).
+    Scheduler-lock holder only; off with the lifecycle emails. Never raises."""
+    import laterlist
+    import lifecycle
+    import testaccount
+    if not lifecycle.enabled():
+        return None
+    try:
+        if not schedlock.acquire(database.get_db, database.backend()):
+            return None
+        out = laterlist.run(database.get_db, _lifecycle_send, MOBILE_URL, now=now,
+                            is_test=testaccount.is_test_address,
+                            can_email=_sender(who="noa")[0] != RESEND_FROM, track=_track)
+        if out["sent"] or out["failed"]:
+            print("[later] sent %(sent)d, skipped %(skipped)d, failed %(failed)d" % out)
+        return out
+    except Exception as exc:
+        print("[later] ERROR sweep failed: %s" % exc)
+        return None
+
+
 def _run_lifecycle_emails(now=None) -> dict | None:
     """Welcome / day 1 / day 3 / day 7 (lifecycle.py). Scheduler-lock holder
     only, so a second instance never sends twice. Never raises."""
@@ -2166,6 +2382,8 @@ def file_watcher():
             _run_followups()
         if _tick % 30 == 17:  # every ~30 minutes: the product-fit question on day 14 / 30 (fitsurvey.py)
             _run_fit_survey()
+        if _tick % 30 == 22:  # every ~30 minutes: weekly reminder of jobs saved for later (laterlist.py)
+            _run_later_reminders()
         if _tick % 60 == 3:  # ~hourly: the daily-search probe accounts (probes.py)
             _run_probes()
         if _tick % 10 == 7:  # ~every 10 minutes: owner alerts (AI use, 50 users, email volume, sign-up brake)
@@ -2396,6 +2614,13 @@ def run_job_search(user_id: int, by_user: bool = False):
             except Exception:
                 titles, keywords, locations = [], [], ["Tel Aviv"]
             if not locations: locations = ["Tel Aviv"]
+            job_types = jobtype.clean(profile["job_types"])   # [] = any type
+            try:
+                import worksetup as _ws_mod
+                work_setups = _ws_mod.clean(profile["work_setups"])   # [] = any setup (2026-12-12)
+            except Exception as _wse:
+                print(f"[search] WARNING could not read the work setup choice, using any: {_wse}")
+                work_setups = []
             # NOTE: no hardcoded title default. If the user has no target titles,
             # leave the list empty so the title filter does not restrict to a single
             # role (previously this forced everyone into "Senior Product Manager").
@@ -2753,7 +2978,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                             with _lk:
                                 all_raw.append({"job_title": t, "company": company_name,
                                                 "location": loc, "url": jurl,
-                                                "description": desc, "full_description": full_desc, "source": "lever"})
+                                                "description": desc, "full_description": full_desc, "source": "lever",
+                                                "employment_type": jobtype.declared_in(cats)})
                     # -- Query SmartRecruiters boards --
                     def _query_sr(slug, company_name):
                         data = _get_json(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?limit=100")
@@ -2770,7 +2996,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                                 all_raw.append({"job_title": t, "company": company_name,
                                                 "location": loc, "url": jurl,
                                                 "description": t, "full_description": t,
-                                                "source": "smartrecruiters"})
+                                                "source": "smartrecruiters",
+                                                "employment_type": jobtype.declared_in(j)})
                     _search_mark(user_id, "setup+discovery")
                     # -- Run all API queries in parallel --
                     print(f"[search] Querying {len(_GH_COMPANIES)} Greenhouse + {len(_LV_COMPANIES)} Lever + {len(_SR_COMPANIES)} SmartRecruiters boards...")
@@ -2886,7 +3113,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                     _li_tally = _SourceTally("linkedin")
                     import urllib.parse as _urp2
                     import html as _html_li
-                    for _li_kw in titles_[:5]:
+                    for _li_kw in jobtype.queries(titles_, job_types):
                         try:
                             _li_q = _urp2.quote(_li_kw)
                             _li_l = _urp2.quote("Israel")
@@ -3015,7 +3242,47 @@ def run_job_search(user_id: int, by_user: bool = False):
                     _search_mark(user_id, "external+dedup")
                     print(f"[search] Pre-filter: {len(all_raw)} jobs from {len(_GH_COMPANIES)+len(_LV_COMPANIES)} ATS boards + external sources")
 
-                    if not all_raw:
+                    # -- Descriptions (descfill.py, 2026-12-08): LinkedIn and SmartRecruiters
+                    #    list a title only. Read each new job's own page before scoring, so
+                    #    the scorer, the card and the tailored CV see the real text. Runs
+                    #    before the job-type step: the LinkedIn page read here also carries
+                    #    the employment type, so that step does not fetch it again.
+                    try:
+                        import descfill as _descfill
+                        import boardsearch as _bs_df
+                        _df = _descfill.fill(all_raw, _linkedin_fetch, _bs_df._get, existing_urls)
+                        print(f"[search] Descriptions: {_df['filled']} of {_df['asked']} filled {_df['by']}")
+                    except Exception as _df_err:
+                        print(f"[search] ERROR description fill failed, jobs keep their titles: {_df_err}")
+                    _search_mark(user_id, "descriptions")
+
+                    # -- Job type (jobtype.py): before scoring, so no AI time goes to jobs the
+                    #    user ruled out, and nothing is remembered about them - a changed
+                    #    choice finds them again. No choice = this does nothing.
+                    if job_types:
+                        try:
+                            _jt_asked, _jt_found = jobtype.fill_linkedin(all_raw, _linkedin_fetch, existing_urls)
+                            _jt_before = len(all_raw)
+                            all_raw = jobtype.keep(all_raw, job_types)
+                            print(f"[search] Job type {'+'.join(job_types)}: {_jt_before} -> {len(all_raw)} "
+                                  f"(LinkedIn pages read: {_jt_found} of {_jt_asked})")
+                        except Exception as _jt_err:
+                            print(f"[search] ERROR job type filter failed, nothing filtered: {_jt_err}")
+                        _search_mark(user_id, "job-type")
+
+                    # -- Work setup (worksetup.py, 2026-12-12): every job gets its setup for
+                    #    the card; a job that STATES a setup the user did not pick is dropped.
+                    #    Unstated ones stay (ranked lower at insert). No choice = all kept.
+                    try:
+                        import worksetup as _ws_mod
+                        _wsf_before = len(all_raw)
+                        all_raw = _ws_mod.keep(all_raw, work_setups)
+                        if work_setups:
+                            print(f"[search] Work setup {'+'.join(work_setups)}: {_wsf_before} -> {len(all_raw)}")
+                    except Exception as _wsf_err:
+                        print(f"[search] ERROR work setup filter failed, nothing filtered: {_wsf_err}")
+
+                    if not all_raw and not job_types and not work_setups:
                         return []
 
                     # -- Score against user CV + preferences --
@@ -3113,9 +3380,25 @@ def run_job_search(user_id: int, by_user: bool = False):
                         and aggregator jobs included - so the link report's by-source
                         split measured nothing (found 2026-11-08, Step 16)."""
                         _src = {b.get("url"): b.get("source") for b in batch_ if b.get("url")}
+                        # The stored description was whatever the scorer copied back
+                        # (asked for, sent cut at 2,000 chars). Keep the job's own,
+                        # whole text instead (2026-12-08, descfill.py).
+                        _full = {b.get("url"): (b.get("full_description") or "") for b in batch_ if b.get("url")}
+                        # Work setup worked out before scoring (2026-12-12, worksetup.py).
+                        _setup = {b.get("url"): (b.get("workplace_type") or "", b.get("work_setup"))
+                                  for b in batch_ if b.get("url") and b.get("work_setup") is not None}
+                        # The location the job came in with, not the scorer's copy (2026-12-13).
+                        _locs_in = {b.get("url"): (b.get("location") or "") for b in batch_ if b.get("url")}
                         for _j in scored_:
                             if _src.get(_j.get("url")):
                                 _j["source"] = _src[_j["url"]]
+                            _orig = _full.get(_j.get("url")) or ""
+                            if len(_orig) > len(_j.get("full_description") or ""):
+                                _j["full_description"] = _orig
+                            if _j.get("url") in _setup:
+                                _j["workplace_type"], _j["work_setup"] = _setup[_j["url"]]
+                            if _j.get("url") in _locs_in and _locs_in[_j["url"]]:
+                                _j["location"] = _locs_in[_j["url"]]
                         return scored_
 
                     def _score_batch(batch_, profile_text_):
@@ -3349,7 +3632,21 @@ def run_job_search(user_id: int, by_user: bool = False):
                     # -- Supplemental: Gemini + Google Search (parallel, CV-aware, scored) --
                     import os as _os_ws
                     _GEMINI_KEY_WS = _os_ws.environ.get('GEMINI_API_KEY', '')
-                    if _GEMINI_KEY_WS:
+                    # Once a day per user, at most 3 searches (owner, 2026-12-13: each Google
+                    # query Gemini runs is billed on 3.x - websearchplan.py).
+                    import websearchplan as _wsp
+                    _ws_done_today = False
+                    try:
+                        _wsp_c = database.get_db()
+                        try:
+                            _ws_done_today = _wsp.ran_on(_wsp_c, user_id, today)
+                        finally:
+                            _wsp_c.close()
+                    except Exception as _wsp_err:
+                        print(f"[search] WARNING web search day check failed, running it: {_wsp_err}")
+                    if _GEMINI_KEY_WS and _ws_done_today:
+                        print("[search] Web search skipped - already ran today for this user")
+                    if _GEMINI_KEY_WS and not _ws_done_today:
                         # Build a rich candidate context for the search prompt
                         try:
                             _sen_ws = str(profile["seniority"] or "").strip()
@@ -3379,7 +3676,9 @@ def run_job_search(user_id: int, by_user: bool = False):
                                 f'Candidate context — seniority: {_seniority_hint or "as in the CV"}; location: {_locs_str}. '
                                 + (f'Background: {_cv_snippet} ' if _cv_snippet else '')
                                 + 'Return ONLY a JSON array of up to 8 results. '
-                                'Each item: {"job_title":"...","company":"...","location":"...","url":"...","description":"2-3 sentences about the role"}'
+                                'Each item: {"job_title":"...","company":"...","location":"...","url":"...","description":"2-3 sentences about the role"'
+                                + (',"employment_type":"Full-time, Part-time or Temporary as the posting states, else empty"' if job_types else '')
+                                + '}'
                             )
                             try:
                                 _ws_body = _js2.dumps({
@@ -3407,7 +3706,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                             return []
 
                         # Build search queries: one per title + one broad seniority+location query
-                        _ws_queries = [f'{t} jobs in {_locs_str}' for t in titles_[:4]]
+                        _ws_title_qs = [f'{t} jobs in {_locs_str}' for t in jobtype.queries(titles_, job_types, limit=4)[:6]]
+                        _ws_broad = None
                         # Strip seniority prefixes from titles to avoid "Senior Senior PM" duplication
                         _level_words = {'senior', 'sr', 'sr.', 'lead', 'principal', 'staff', 'vp', 'director', 'head', 'vice', 'president', 'chief'}
                         _clean_titles = [
@@ -3416,10 +3716,11 @@ def run_job_search(user_id: int, by_user: bool = False):
                         ]
                         _clean_titles = [t for t in _clean_titles if t.strip()]
                         if _clean_titles:
-                            _ws_queries.append(
+                            _ws_broad = (
                                 f'{(_seniority_hint + " ") if _seniority_hint else ""}{" OR ".join(_clean_titles)} '
                                 f'startup Israel site:greenhouse.io OR site:lever.co OR site:comeet.com OR site:myworkdayjobs.com'
                             )
+                        _ws_queries = _wsp.plan(_ws_title_qs, _ws_broad)
 
                         # Run all queries in parallel
                         _ws_raw = []
@@ -3432,14 +3733,40 @@ def run_job_search(user_id: int, by_user: bool = False):
                         _ws_threads = [_thr.Thread(target=_ws_worker, args=(q,), daemon=True) for q in _ws_queries]
                         for _wt in _ws_threads: _wt.start()
                         for _wt in _ws_threads: _wt.join(timeout=70)
+                        try:
+                            _wsp_c = database.get_db()
+                            try:
+                                _wsp.mark(_wsp_c, user_id, today)
+                            finally:
+                                _wsp_c.close()
+                        except Exception as _wsp_err:
+                            print(f"[search] WARNING web search day not recorded: {_wsp_err}")
 
                         print(f"[search] Web search: {len(_ws_queries)} queries → {len(_ws_raw)} raw results")
 
+                        _ws_raw = jobtype.keep(_ws_raw, job_types)
+                        try:
+                            import worksetup as _ws_mod
+                            _ws_raw = _ws_mod.keep(_ws_raw, work_setups)
+                        except Exception as _wsw:
+                            print(f"[search] ERROR work setup filter (web search) failed, nothing filtered: {_wsw}")
                         # Pass web search results through the same AI scorer (not just blindly add them)
                         # - only those the user has not seen (searchcache, 2026-11-24).
                         _ws_raw, _ws_known, _ws_rej = searchcache.split_unscored(_ws_raw, existing_urls, _rejected)
                         if _ws_known or _ws_rej:
                             print(f"[search] Web search: {_ws_known + _ws_rej} result(s) already seen, not scored again")
+                        # The posting's own location, not the model's (webverify.py, 2026-12-13):
+                        # a Barcelona job came back as "Tel Aviv, Israel" because the query
+                        # asked for Tel Aviv. Then the same location gate as every other source.
+                        try:
+                            import webverify as _wv
+                            import boardsearch as _bs_wv
+                            _ws_raw, _wv_st = _wv.verify(_ws_raw, _bs_wv._get, locs_)
+                            if _wv_st["asked"]:
+                                print(f"[search] Web search locations: {_wv_st['asked']} read from the posting, "
+                                      f"{_wv_st['corrected']} corrected, {_wv_st['dropped']} outside the user's area")
+                        except Exception as _wv_err:
+                            print(f"[search] ERROR web search location check failed, model locations kept: {_wv_err}")
                         if _ws_raw:
                             # Normalise field names to match what _score_batch expects
                             for _wsj in _ws_raw:
@@ -3656,9 +3983,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                     all_jobs_data.append(j)
 
                 if not all_jobs_data:
-                    # Nothing new: nothing is sent (2026-11-15). This early exit was missed when the
-                    # daily message was rewritten (#130) and still pushed "No new jobs found this run".
-                    database.log_activity(user_id, "jobs_searched", "Search returned no new results")
+                    _finish_empty_search(user_id, by_user)
                     return
 
                 # ── URL check for new jobs ───────────────────────────────────────
@@ -3757,6 +4082,8 @@ def run_job_search(user_id: int, by_user: bool = False):
                     conn = database.get_db()
                     try:
                         inserted = 0; new_jobs_info = []; skipped_rej = 0
+                        _skip_passed = _skip_blocked = 0
+                        _gate_tally = zeropicks.Tally()
                         _rel_fail = 0; _rel_err = ""
                         # Phase 5b: this search's jobs are the ones above this id.
                         _batch_after = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
@@ -3765,21 +4092,29 @@ def run_job_search(user_id: int, by_user: bool = False):
                             _jt = j.get("job_title","").strip().lower()
                             if (_jc, _jt) in _rej_set:
                                 skipped_rej += 1
+                                _skip_passed += 1
                                 continue
                             if _block_set and database.company_key(_jc) in _block_set:
                                 skipped_rej += 1
+                                _skip_blocked += 1
                                 continue
                             if j.get("match_score", 0) <= 0:
                                 continue
                             # ── Relevance gate: only insert/notify jobs aligned with the user's
                             #    titles + locations, so off-target roles never reach the queue. ──
                             try:
-                                from ingestion.relevance import passes as _rel_passes, gate_enabled as _rel_gate
-                                if _rel_gate() and not _rel_passes(
-                                        j.get("job_title") or j.get("title") or "",
-                                        j.get("location") or "", titles, locations, keywords):
-                                    skipped_rej += 1
-                                    continue
+                                from ingestion.relevance import gate_enabled as _rel_gate
+                                if _rel_gate():
+                                    # Same decision as relevance.passes(), but it names the half
+                                    # that failed (zeropicks.py, 8 Dec 2026): 11 new users got 0
+                                    # picks because this gate dropped every scored job.
+                                    _gt = j.get("job_title") or j.get("title") or ""
+                                    _gl = j.get("location") or ""
+                                    _gv = zeropicks.gate_verdict(_gt, _gl, titles, locations, keywords)
+                                    if _gv:
+                                        _gate_tally.add(_gv, _gt, _gl)
+                                        skipped_rej += 1
+                                        continue
                             except Exception as _rel_e:
                                 # Fails OPEN (the job goes in unfiltered) - a broken
                                 # gate must not empty the queue - but no longer silently.
@@ -3808,18 +4143,27 @@ def run_job_search(user_id: int, by_user: bool = False):
                                     _fb_signals, _fb_prof
                                 )
                                 j = textclean.clean_job(j)   # plain text, whatever HTML the source sent
+                                try:
+                                    import worksetup as _ws_mod
+                                    _wsj = j.get("work_setup")
+                                    if _wsj is None:
+                                        _wsj = _ws_mod.detect(j)
+                                    _wsp = _ws_mod.penalty({"work_setup": _wsj}, work_setups)
+                                except Exception as _wsi:
+                                    print(f"[run-search] WARNING work setup for a job: {_wsi}")
+                                    _wsj, _wsp = None, 0
                                 conn.execute(
                                     "INSERT OR IGNORE INTO jobs "
                                     "(user_id,title,company,location,url,description,why_relevant,source,"
                                     "found_date,match_score,candidate_score,status,url_verified,url_check_date,publish_date,full_description,"
-                                    "feedback_penalty,feedback_reason) "
-                                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,'new',?,?,?,?,?,?)",
+                                    "feedback_penalty,feedback_reason,work_setup,setup_penalty) "
+                                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,'new',?,?,?,?,?,?,?,?)",
                                     (user_id, j.get("job_title",""), j.get("company",""), j.get("location",""),
                                      _jurl, j.get("description",""), j.get("fit_reason",""), j.get("source",""),
                                      j.get("found_date",today), j.get("match_score",0), j.get("candidate_score",0),
                                      _url_ok.get(_jurl) if _jurl else None, _chk_date if _jurl else None,
                                      j.get("publish_date"), (j.get("full_description") or "")[:5000],
-                                     _fb_pen, _fb_rsn))
+                                     _fb_pen, _fb_rsn, _wsj, _wsp))
                                 inserted += 1
                                 new_jobs_info.append({"title":j.get("job_title",""),"company":j.get("company",""),"url":_jurl,"url_ok":_url_ok.get(_jurl) if _jurl else None})
                             except Exception as e: print(f"[run-search] insert error: {e}")
@@ -3851,6 +4195,10 @@ def run_job_search(user_id: int, by_user: bool = False):
                         # to that many of its own, on top of today's (2026-11-16). What
                         # this run shows the user is what was released now. A failure
                         # here releases everything.
+                        # One line per search: what the relevance gate dropped and why.
+                        if _gate_tally.dropped:
+                            print(_gate_tally.log_line(user_id, inserted))
+                        zeropicks.remember(user_id, _gate_tally, inserted)
                         held_n = 0
                         _picks_already_out = False
                         try:
@@ -3975,10 +4323,18 @@ def run_job_search(user_id: int, by_user: bool = False):
                                        {"added": int(inserted or 0), "titles": len(titles), "first": _first_search,
                                         "trigger": "manual" if by_user else "scheduled",
                                         "locked": int(locked_n or 0), "held": int(held_n or 0),
-                                        "skipped_rejected_pattern": int(skipped_rej or 0)})
+                                        "skipped_rejected_pattern": int(skipped_rej or 0),   # all three below
+                                        "skipped_passed": _skip_passed, "skipped_blocked": _skip_blocked,
+                                        "skipped_title": _gate_tally.title, "skipped_location": _gate_tally.location,
+                                        "skipped_title_and_location": _gate_tally.both})
                                 if _first_search:
                                     _first_matches_email(user_id, inserted)
-                                database.log_activity(user_id, "jobs_searched", f"Found {inserted} new job(s) across {len(titles)} title search(es) ({skipped_rej} rejected-pattern matches skipped)"
+                                    if not inserted and not held_n and not locked_n:
+                                        _alert_zero_first_search(user_id)
+                                database.log_activity(user_id, "jobs_searched", f"Found {inserted} new job(s) across {len(titles)} title search(es) ({skipped_rej} skipped: "
+                                                      f"{_skip_passed} passed on before, {_skip_blocked} blocked company, "
+                                                      f"{_gate_tally.title} title, {_gate_tally.location} location, "
+                                                      f"{_gate_tally.both} title and location)"
                                                       + (f"; {locked_n} more need a higher plan" if locked_n else "")
                                                       + (f"; {held_n} kept for the coming days" if held_n else "")
                                                       + ("; today's picks were already released before this search, so nothing was announced"
@@ -4863,7 +5219,10 @@ _AUTH_HEAD = """
   </script>
 """
 
-_MARK = '<img class="mark" src="/app/icon-192.png?v=forest" alt="" width="52" height="52"/>'
+# The logo leads home on every sign-in page (Shay, 2026-12-13): "/" is the landing page for
+# a stranger and the app for someone signed in.
+_MARK = ('<a href="/" aria-label="Job Hunter home" style="display:inline-block">'
+         '<img class="mark" src="/app/icon-192.png?v=forest" alt="" width="52" height="52"/></a>')
 
 _GOOGLE_SVG = ('<svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg">'
   '<path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"/>'
@@ -5478,6 +5837,25 @@ class _BodyTooLarge(Exception):
 GENERIC_500 = "Something went wrong on our side. Please try again."
 
 
+def _content_disposition(disposition, name, fallback):
+    """
+    A Content-Disposition header that survives any file name (RFC 6266 / 5987).
+    http.server writes headers as Latin-1, so a raw Hebrew name raised
+    UnicodeEncodeError mid-response (Sentry JOB-HUNTER-1T, 2026-12-13). The
+    real name goes, percent-encoded UTF-8, in filename*=; filename= carries an
+    ASCII-only fallback for clients that ignore filename*.
+    """
+    from urllib.parse import quote as _q
+    name = os.path.basename(str(name or "")).replace("\r", " ").replace("\n", " ").strip() or fallback
+    ascii_name = "".join(c for c in name if 32 <= ord(c) < 127 and c not in '"\\').strip()
+    stem, dot, ext = ascii_name.rpartition(".")
+    if not ascii_name or (dot and not stem.strip(" ._-")):
+        ascii_name = fallback
+    if ascii_name == name:
+        return '%s; filename="%s"' % (disposition, name)
+    return "%s; filename=\"%s\"; filename*=UTF-8''%s" % (disposition, ascii_name, _q(name, safe=""))
+
+
 class Handler(BaseHTTPRequestHandler):
 
     # BaseHTTPRequestHandler's own access line, superseded by the one log.end()
@@ -5778,6 +6156,11 @@ class Handler(BaseHTTPRequestHandler):
                     _target = noaspicks.follow(_pc, path[3:])
                 finally:
                     _pc.close()
+                # Who opens the picks links (the owner, 8 Dec 2026): one line per visit, so a day
+                # of logs shows how many clicks are people and how many are link scanners.
+                _ua = (self.headers.get("User-Agent") or "")[:160]
+                _log.get("picks").info("[picks] click %s kind=%s ua=%s", path[3:][:16],
+                                       noaspicks.visitor_kind(_ua), _ua.replace("\n", " "))
             except Exception as _pe:
                 _log.get("picks").warning("[picks] /r/ lookup failed: %s", _pe)
             self.send_response(302)
@@ -5864,7 +6247,7 @@ class Handler(BaseHTTPRequestHandler):
                     _note = notice_block("Your password is changed. Sign in with the new one.")
                 elif _n == "verified":
                     _note = notice_block("Your email is confirmed. Sign in to continue.")
-                self.send_html(LOGIN_HTML.replace("{error_block}", _note))
+                self.send_html(_login_page(_note, qs))
             return
 
         # ── Step 5: forgot / reset password, confirm email (2026-11-09) ──
@@ -6792,7 +7175,7 @@ class Handler(BaseHTTPRequestHandler):
             _disp = "attachment" if qs.get("download", ["0"])[0] == "1" else "inline"
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Disposition", f'{_disp}; filename="{_fname}"')
+            self.send_header("Content-Disposition", _content_disposition(_disp, _fname, "cv.pdf"))
             self.send_header("Content-Length", str(len(_data)))
             self.send_header("Cache-Control", "private, no-cache")
             self.end_headers()
@@ -6836,6 +7219,24 @@ class Handler(BaseHTTPRequestHandler):
             conn = database.get_db()
             try:
                 self.send_json(probes.supply(conn, days))
+            finally:
+                conn.close()
+            return
+
+        if path == "/api/admin/zero-picks":
+            # Read-only (8 Dec 2026): recent users with no jobs at all, what they asked
+            # for, and what the relevance gate dropped in their last search.
+            user = self.require_auth()
+            if not user or user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            try:
+                days = max(1, min(60, int(qs.get("days", ["14"])[0])))
+            except ValueError:
+                days = 14
+            conn = database.get_db()
+            try:
+                self.send_json(zeropicks.report(conn, days))
             finally:
                 conn.close()
             return
@@ -6927,6 +7328,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Effective rank: the score, less the learned feedback penalty,
                 # less links.LINK_PENALTY when no direct link was found (Step 1d).
                 "match":   "(COALESCE(match_score, -1) - COALESCE(feedback_penalty, 0) - "
+                           "COALESCE(setup_penalty, 0) - "
                            + _links_mod.LINK_PENALTY_SQL + ") DESC",
                 "company": "company ASC",
                 "date":    "found_date DESC",
@@ -6968,6 +7370,15 @@ class Handler(BaseHTTPRequestHandler):
                     _j["apply_route"] = _ae_route.apply_route(_j.get("url"))
                     # B1.3: a form system the extension fills (one-click with it installed).
                     _j["ext_system"] = _dev_route.is_ext_system(_j.get("url") or "")
+                    # Work setup for the card (2026-12-12): jobs saved before it was
+                    # stored get it from their text ('' = not stated).
+                    if _j.get("work_setup") is None:
+                        try:
+                            import worksetup as _ws_mod
+                            _j["work_setup"] = _ws_mod.detect(_j)
+                        except Exception as _wsl:
+                            print(f"[jobs] WARNING work setup label for job {_j.get('id')}: {_wsl}")
+                            _j["work_setup"] = ""
 
                 # ── Live feedback learning: recompute deterministic penalties so the
                 #    New/Approved tabs reflect the user's latest pass feedback on every
@@ -7978,10 +8389,13 @@ class Handler(BaseHTTPRequestHandler):
             if email:
                 _c = database.get_db()
                 try:
-                    _u = _c.execute("SELECT id, email FROM users WHERE email=? AND is_active=1", (email,)).fetchone()
+                    # Disabled accounts get the link too (2026-12-13): using it
+                    # switches them back on (auth.reactivate below). Before, they
+                    # got nothing while the page said a link was on its way.
+                    _u = _c.execute("SELECT id, email FROM users WHERE email=?", (email,)).fetchone()
                 finally:
                     _c.close()
-                if _u:
+                if _u and auth.may_reactivate(_u["email"]):
                     try:
                         _send_reset(_u["id"], _u["email"])
                     except Exception as _e:
@@ -8006,6 +8420,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _uid:
                 self.send_html(LINK_EXPIRED_HTML, 410)
                 return
+            auth.reactivate(_uid, "password reset")
             _n = auth.reset_password(_uid, pw)
             print("[auth] password reset for user %s; %s session(s) ended" % (_uid, _n))
             self.redirect("/login?notice=reset")
@@ -8645,6 +9060,19 @@ class Handler(BaseHTTPRequestHandler):
                 if field in data:
                     val = data[field]
                     kwargs[field] = json.dumps(val) if isinstance(val, list) else val
+            if "job_types" in data:
+                val = data["job_types"]
+                if not isinstance(val, list) or any(v not in jobtype.ALL for v in val):
+                    self.send_json({"error": "job_types must be a list of: " + ", ".join(jobtype.ALL)}, 400)
+                    return
+                kwargs["job_types"] = json.dumps(jobtype.clean(val))
+            if "work_setups" in data:
+                import worksetup as _ws_mod
+                val = data["work_setups"]
+                if not isinstance(val, list) or any(v not in _ws_mod.ALL for v in val):
+                    self.send_json({"error": "work_setups must be a list of: " + ", ".join(_ws_mod.ALL)}, 400)
+                    return
+                kwargs["work_setups"] = json.dumps(_ws_mod.clean(val))
             for field in ("salary_min", "salary_max", "experience_years"):
                 if field in data:
                     kwargs[field] = int(data[field])
@@ -8663,6 +9091,12 @@ class Handler(BaseHTTPRequestHandler):
             # first search. _start_first_search does nothing if a search ever ran.
             if kwargs.get("job_titles") and user.get("onboarding_complete"):
                 _start_first_search(user_id)
+                # A user who never got a single pick and changed their titles or
+                # places (8 Dec 2026: Hebrew entries matched nothing) gets a new
+                # search now instead of waiting for tomorrow's.
+                if (isinstance(data.get("job_titles"), list) and any(str(t).strip() for t in data["job_titles"])
+                        and zeropicks.never_had_jobs(user_id)):
+                    _rerun_search(user_id, "profile changed, no picks yet")
             database.write_users_config(BASE_DIR)
             self.send_json({"success": True})
             bump_onboarding(user_id, "search_configured")
@@ -8713,7 +9147,8 @@ class Handler(BaseHTTPRequestHandler):
                 _cur = {}
                 _pc = database.get_db()
                 try:
-                    _row = _pc.execute("SELECT * FROM user_profiles WHERE user_id=?", (user_id,)).fetchone()
+                    _row = _pc.execute("SELECT p.*, u.email AS account_email FROM user_profiles p "
+                                   "JOIN users u ON u.id = p.user_id WHERE p.user_id=?", (user_id,)).fetchone()
                 finally:
                     _pc.close()
                 if _row:
@@ -9651,6 +10086,34 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"success": True, **out})
             return
 
+        m = re.match(r"^/api/admin/users/(\d+)/search$", path)
+        if m:
+            # Re-run one user's search now (8 Dec 2026: the 0-picks users, after the fix).
+            if user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            self.send_json({"success": True, "queued": _rerun_search(int(m.group(1)), "by the admin")})
+            return
+
+        if path == "/api/admin/english-profile-emails":
+            # One-off (8 Dec 2026): users whose titles or places are in Hebrew are asked,
+            # once, to write them in English. {"send": false} = dry run (who would get it).
+            if user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            import testaccount
+            data = self.read_json() or {}
+            send = bool(data.get("send"))
+            conn = database.get_db()
+            try:
+                out = zeropicks.english_profile_run(
+                    conn, (lambda to, subj, body, unsub: _lifecycle_send(to, subj, body, "noa", unsub))
+                    if send else None, MOBILE_URL, is_test=testaccount.is_test_address)
+            finally:
+                conn.close()
+            self.send_json(out)
+            return
+
         m = re.match(r"^/api/admin/users/(\d+)/resume-search$", path)
         if m:
             if user.get("role") != "admin":
@@ -9846,6 +10309,53 @@ class Handler(BaseHTTPRequestHandler):
             if payload.get("run") and _out["key"].get("ok") is not False:
                 _out["run"] = paidpool.rerun_today(database.get_db, _src)
             self.send_json(_out)
+            return
+
+        # Clear a user's review list down to recent finds (owner, 2026-12-13: Shay came
+        # back to a list of jobs months old). Every 'new' job found before the cut-off
+        # becomes a system pass - the user's own passes and Noa's learning are untouched
+        # (both read rejected_by='user') - and carries a marker, so it can be undone:
+        #   UPDATE jobs SET status='new', rejected_by=NULL WHERE notes LIKE '%[admin: cleared old new]%'
+        # dry_run=true counts without changing anything.
+        if path == "/api/admin/clear-old-new":
+            if not user or user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            payload = self.read_json()
+            try:
+                _uid = int(payload.get("user_id"))
+                _days = int(payload.get("days", 7))
+            except (TypeError, ValueError):
+                self.send_json({"error": "user_id (and days) must be numbers"}, 400)
+                return
+            if _days < 1:
+                self.send_json({"error": "days must be at least 1"}, 400)
+                return
+            _cut = (datetime.now() - timedelta(days=_days)).strftime("%Y-%m-%d")
+            _old = "user_id=? AND status='new' AND (found_date IS NULL OR found_date < ?)"
+            conn = database.get_db()
+            try:
+                if conn.execute("SELECT 1 FROM users WHERE id=?", (_uid,)).fetchone() is None:
+                    self.send_json({"error": "No such user"}, 404)
+                    return
+                _would = conn.execute("SELECT COUNT(*) FROM jobs WHERE " + _old, (_uid, _cut)).fetchone()[0]
+                _keep = conn.execute("SELECT COUNT(*) FROM jobs WHERE user_id=? AND status='new' "
+                                     "AND found_date >= ?", (_uid, _cut)).fetchone()[0]
+                _cleared = 0
+                if not payload.get("dry_run"):
+                    _cleared = conn.execute(
+                        "UPDATE jobs SET status='rejected', rejected_by='system', "
+                        "notes=COALESCE(notes,'') || ' [admin: cleared old new]' WHERE " + _old,
+                        (_uid, _cut)).rowcount
+                    conn.commit()
+            finally:
+                conn.close()
+            if not payload.get("dry_run"):
+                database.log_activity(user["id"], "admin_clear_old_new",
+                                      f"User {_uid}: {_cleared} new job(s) found before {_cut} cleared, {_keep} kept")
+                print(f"[admin] clear-old-new user {_uid}: {_cleared} cleared, {_keep} kept (cut {_cut})")
+            self.send_json({"user_id": _uid, "cut_off": _cut, "dry_run": bool(payload.get("dry_run")),
+                            "old": _would, "cleared": _cleared, "kept": _keep})
             return
 
         if path == "/api/admin/clear-attempted":
@@ -10438,6 +10948,21 @@ if __name__ == "__main__":
     # Background watcher
     t = threading.Thread(target=file_watcher, daemon=True)
     t.start()
+
+    # Open jobs stored with a title only (LinkedIn / Comeet / SmartRecruiters
+    # before 2026-12-08) get their description after each boot. Jobs that have
+    # one are never selected, so repeats only retry what failed.
+    # JH_DESC_BACKFILL=0 turns it off.
+    if os.environ.get("JH_DESC_BACKFILL", "1") != "0":
+        def _desc_backfill():
+            time.sleep(20)
+            try:
+                import descfill, boardsearch, links as _links_df
+                descfill.backfill(database.get_db, _linkedin_fetch, boardsearch._get,
+                                  _links_df.comeet_postings)
+            except Exception as _dbf:
+                print(f"[descfill] ERROR backfill failed: {_dbf}")
+        threading.Thread(target=_desc_backfill, name="desc-backfill", daemon=True).start()
 
     ai_status = "✅ Configured" if GEMINI_KEY else "⚠️  Not set — add to config.json"
 

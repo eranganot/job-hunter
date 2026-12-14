@@ -126,9 +126,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'submitted') {
       task.submittedAt = Date.now(); task.pressedBy = msg.pressedBy; await saveTasks(t); return reply(true);
     }
+    // The verdict is worked out in the page that filled the form. Greenhouse and Lever
+    // report from their confirmation page - a new page that never had it - so their
+    // sends came in without one and never counted for Gate B (2026-12-07: 7 of 11
+    // trial sends, all Greenhouse/Lever). bg keeps the latest and adds it to the report.
+    if (msg.type === 'verdict') { task.verdict = msg.verdict; await saveTasks(t); return reply(true); }
     if (msg.type === 'report') {
       if (task.reported) return reply(false);
       task.reported = true; await saveTasks(t);
+      if (!msg.attempt.verdict && task.verdict) msg.attempt.verdict = task.verdict;
       const r = await api('/api/device/attempt', {method: 'POST', body: JSON.stringify(msg.attempt)});
       const log = (await chrome.storage.local.get('log')).log || [];
       log.unshift(Object.assign({at: new Date().toISOString(), http: r.status}, msg.attempt));

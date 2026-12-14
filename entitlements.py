@@ -369,7 +369,9 @@ def upgrade_required(reason: str, user, **extra) -> dict:
 # blurred card cannot be read from the page's data. jobs.search_batch groups a
 # search's jobs, so an upgrade can unlock per search.
 
-_RANK = "COALESCE(match_score, 0) - COALESCE(feedback_penalty, 0)"
+# setup_penalty (2026-12-12, worksetup.py): a job that states no work setup, for a
+# user who did not pick on-site, ranks a little lower.
+_RANK = "COALESCE(match_score, 0) - COALESCE(feedback_penalty, 0) - COALESCE(setup_penalty, 0)"
 
 
 def lock_matches_beyond_limit(conn, user, after_id: int, batch: int) -> list:
@@ -498,6 +500,66 @@ def hold_new_matches(conn, user, after_id: int) -> int:
     return max(n or 0, 0)
 
 
+def _wanted_types(conn, uid) -> list:
+    """The job types the user wants now ([] = any). Errors -> [] (keep all)."""
+    try:
+        import jobtype
+        p = conn.execute("SELECT job_types FROM user_profiles WHERE user_id=?", (uid,)).fetchone()
+        return jobtype.clean(p[0] if p else "")
+    except Exception as exc:
+        print("[daily-picks] WARNING could not read the job types of user %s, reserve released unchecked: %s"
+              % (uid, exc))
+        return []
+
+
+def _wanted_setups(conn, uid) -> list:
+    """The work setups the user wants now ([] = any). Errors -> [] (keep all)."""
+    try:
+        import worksetup
+        p = conn.execute("SELECT work_setups FROM user_profiles WHERE user_id=?", (uid,)).fetchone()
+        return worksetup.clean(p[0] if p else "")
+    except Exception as exc:
+        print("[daily-picks] WARNING could not read the work setups of user %s, reserve released unchecked: %s"
+              % (uid, exc))
+        return []
+
+
+def _fits_setup_now(row, wanted) -> bool:
+    """Same rule as the search (worksetup.fits), on the setup the user wants today."""
+    if not wanted:
+        return True
+    try:
+        import worksetup
+        job = {"title": row[2] or "", "description": row[3] or "", "full_description": row[4] or "",
+               "location": row[5] or ""}
+        if row[6] is not None:
+            job["work_setup"] = row[6]
+        return worksetup.fits(job, wanted)
+    except Exception as exc:
+        print("[daily-picks] WARNING could not check job %s against the user's work setup, kept: %s"
+              % (row[0], exc))
+        return True
+
+
+def _fits_type_now(row, wanted) -> bool:
+    """A reserve job still fits the job type the user wants TODAY (2026-12-10).
+    The job-type filter runs during the search only, so a job held before the
+    user chose part-time was released two days later as "today's pick" (a user
+    who had asked for part-time got a full-time Office Manager). A job that no
+    longer fits stays in the reserve and ages out; it is never shown. Any error
+    keeps the job, as the search does."""
+    if not wanted:
+        return True
+    try:
+        import jobtype
+        return jobtype.fits({"title": row[2] or "", "description": row[3] or "",
+                             "full_description": row[4] or ""}, wanted)
+    except Exception as exc:
+        print("[daily-picks] WARNING could not check job %s against the user's job type, kept: %s"
+              % (row[0], exc))
+        return True
+
+
 def release(conn, user, now: datetime | None = None, by_user: bool = False) -> list:
     """Release the best reserve jobs up to today's cap. Returns [(id, url)]
     released, best first. Skips links already proven dead and jobs older than
@@ -519,9 +581,14 @@ def release(conn, user, now: datetime | None = None, by_user: bool = False) -> l
         return []
     oldest = ((now or _utcnow()) - timedelta(days=HOLD_DAYS)).strftime("%Y-%m-%d")
     rows = conn.execute(
-        "SELECT id, url FROM jobs WHERE user_id=? AND status=? AND COALESCE(url_verified, 1)!=0 "
+        "SELECT id, url, title, description, full_description, location, work_setup FROM jobs "
+        "WHERE user_id=? AND status=? "
+        "AND COALESCE(url_verified, 1)!=0 "
         "AND COALESCE(found_date, '9999') >= ? ORDER BY " + _RANK + " DESC, id DESC",
         (uid, HELD, oldest)).fetchall()
+    wanted = _wanted_types(conn, uid)
+    setups = _wanted_setups(conn, uid)
+    rows = [r for r in rows if _fits_type_now(r, wanted) and _fits_setup_now(r, setups)]
     picked = [(r[0], r[1]) for r in (rows if room is None else rows[:room])]
     if picked:
         conn.execute("UPDATE jobs SET status='new', released_on=?, release_kind=? WHERE id IN (%s)"

@@ -221,3 +221,24 @@ def test_m0008_is_idempotent(tmp_path, monkeypatch):
     twice = conn.execute("SELECT expires_date FROM sessions WHERE token='t'").fetchone()[0]
     conn.close()
     assert once == twice
+
+
+def test_trial_verdicts_are_backfilled_from_the_traces(tmp_path):
+    """2026-12-07: Greenhouse/Lever sends before 0.11.5 had no verdict; the trace has it."""
+    conn = fresh(tmp_path)
+    migrations.run(conn)
+    ins = ("INSERT INTO device_traces (user_id, job_id, step, data, created_at) VALUES (?,?,?,?,?)")
+    conn.execute(ins, (1, 7, "verdict", '{"sure": false, "reasons": ["not sure: Country"]}', "2026-12-06 09:24:50"))
+    conn.execute(ins, (1, 7, "verdict", '{"sure": true, "reasons": []}', "2026-12-06 09:24:54"))
+    conn.execute(ins, (1, 7, "verdict", '{"sure": false, "reasons": ["later"]}', "2026-12-06 09:30:00"))
+    conn.execute(ins, (1, 8, "verdict", '{"sure": true, "reasons": []}', "2026-12-06 09:20:00"))
+    att = ("INSERT INTO device_attempts (user_id, job_id, system, outcome, created_at, verdict_sure, verdict_reasons) "
+           "VALUES (?,?,?,?,?,?,?)")
+    conn.execute(att, (1, 7, "Greenhouse", "sent", "2026-12-06 09:25:02", None, None))   # takes 09:24:54
+    conn.execute(att, (1, 8, "Comeet", "sent", "2026-12-06 09:25:00", 0, '["kept"]'))    # already has one
+    conn.execute(att, (1, 9, "Lever", "sent", "2026-12-06 09:25:00", None, None))        # no trace: stays empty
+    conn.commit()
+    conn.execute("DELETE FROM schema_migrations WHERE version=57"); conn.commit()
+    migrations.run(conn)
+    got = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT job_id, verdict_sure, verdict_reasons FROM device_attempts")}
+    assert got[7] == (1, "[]") and got[8] == (0, '["kept"]') and got[9] == (None, None), got

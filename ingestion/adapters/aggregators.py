@@ -16,6 +16,7 @@ flaky provider trips the circuit breaker instead of failing every run.
 from __future__ import annotations
 
 from .base import SourceAdapter
+import jobtype
 from ..models import JobSource, SourceTier, SourceCategory, ApplyType, _coerce_date
 from ..config import config
 
@@ -58,6 +59,7 @@ class TheirStackAdapter(SourceAdapter):
         for j in (data.get("data") or [])[: query.limit_per_source]:
             comp = j.get("company_object") or {}
             out.append(self._mk(
+                employment_type=jobtype.declared_in(j),
                 title=j.get("job_title", ""),
                 company=j.get("company") or comp.get("name", ""),
                 location=j.get("location") or j.get("short_location") or "",
@@ -103,6 +105,7 @@ class AdzunaAdapter(SourceAdapter):
             comp = (j.get("company") or {}).get("display_name", "")
             loc = (j.get("location") or {}).get("display_name", "")
             out.append(self._mk(
+                employment_type=", ".join(str(j[k]) for k in ("contract_time", "contract_type") if j.get(k)),
                 title=j.get("title", ""),
                 company=comp,
                 location=loc,
@@ -147,6 +150,7 @@ class CoresignalAdapter(SourceAdapter):
             if not isinstance(rec, dict):
                 continue
             out.append(self._mk(
+                employment_type=jobtype.declared_in(rec),
                 title=rec.get("title", ""),
                 company=rec.get("company_name", ""),
                 location=rec.get("location", ""),

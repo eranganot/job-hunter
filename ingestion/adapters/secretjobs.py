@@ -26,6 +26,7 @@ adapter only runs on an admin search and only when the env is configured.
 from __future__ import annotations
 
 from .base import SourceAdapter
+import jobtype
 from ..models import (
     JobSource, SourceTier, SourceCategory, ApplyType, infer_apply_type, _coerce_date,
 )
@@ -124,6 +125,7 @@ class SecretJobsAdapter(SourceAdapter):
             posted = _first(j, "posted_at", "datePosted", "postedAt",
                             "published_at", "created_at", "date", default=None)
             out.append(self._mk(
+                employment_type=jobtype.declared_in(j),
                 title=str(title),
                 company=str(company or "SecretJobs (company hidden)"),
                 location=str(location or "Israel"),

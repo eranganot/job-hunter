@@ -264,3 +264,15 @@ def test_sign_ups_from_a_tagged_group_post_get_their_own_source_row():
     assert kpis._source({"utm_source": "facebook", "utm_medium": "group", "utm_term": "qajob"}) == "facebook / group / qajob"
     assert kpis._source({"utm_source": "facebook", "utm_medium": "group"}) == "facebook / group"
     assert kpis._source({"utm_source": "facebook", "utm_medium": "post", "utm_term": "x"}) == "facebook / post"
+
+
+def test_visitor_kind_tells_link_scanners_from_people():
+    vk = noaspicks.visitor_kind
+    assert vk("facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)") == "bot"
+    assert vk("meta-externalagent/1.1") == "bot"
+    assert vk("LinkedInBot/1.0 (compatible; Mozilla/5.0)") == "bot"
+    assert vk("WhatsApp/2.23.20.0") == "bot"
+    assert vk("") == "empty"
+    assert vk("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
+              "(KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/490.0]") == "browser"
+    assert vk("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36") == "browser"

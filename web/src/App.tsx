@@ -27,6 +27,7 @@ function readInitialNav(): { view: View; tab: DashboardTab; resolved: boolean } 
     const params = new URLSearchParams(window.location.search);
     const v = params.get("view") || window.location.hash.replace("#", "");
     if (v === "applied") return { view: "dashboard", tab: "applied", resolved: true };
+    if (v === "deferred") return { view: "dashboard", tab: "deferred", resolved: true };
     if (v === "dashboard") return { view: "dashboard", tab: "queue", resolved: true };
     const saved = JSON.parse(sessionStorage.getItem(NAV_KEY) || "null");
     if (saved && (saved.view === "swipe" || saved.view === "dashboard")) {
@@ -77,10 +78,12 @@ export function SwipeFlow() {
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [direction, setDirection] = useState<"left" | "right" | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  /* ?view=prefs (8 Dec 2026): the "write your titles in English" email opens Preferences. */
+  const prefsLink = (() => { try { return new URLSearchParams(window.location.search).get("view") === "prefs"; } catch { return false; } })();
+  const [showSettings, setShowSettings] = useState(prefsLink);
   // Which Settings tab to open on: "Upgrade plan" opens Plan (billing is dark
   // until Step 11, so that tab is where an upgrade starts for now).
-  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(prefsLink ? ("prefs" as SettingsTab) : undefined);
   const openUpgrade = () => { track("upgrade_clicked"); setSettingsTab("plan"); setShowSettings(true); };
   // "?view=titles" (Noa's "let's widen the net" emails): open Settings on the job titles.
   // Read once, then taken out of the address so a refresh does not reopen it.
@@ -378,9 +381,17 @@ export function SwipeFlow() {
     return <OnboardingView me={me} onDone={endOnboarding} />;
   }
 
+  // The logo is a home button everywhere (Shay, 2026-12-13): the dashboard on its
+  // first tab, nothing open on top of it, scrolled to the top.
+  const goHome = () => {
+    setShowSettings(false); setSettingsTab(undefined); setSelectedJob(null);
+    setView("dashboard"); setDashboardTab("queue");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   if (view === "dashboard") {
     return (
-      <DashboardView
+      <DashboardView onHome={goHome}
         me={me} activeTab={dashboardTab} setActiveTab={setDashboardTab}
         onBackToSwipe={() => setView("swipe")}
         approvedJobs={approvedJobs} appliedJobs={appliedJobs} deferredJobs={deferredJobs} onUnDefer={unDefer}
@@ -435,7 +446,7 @@ export function SwipeFlow() {
       <header className="relative z-10 bg-gray-800/80 backdrop-blur-lg border-b border-gray-700 safe-top">
         <div className={`${SHELL} px-5 lg:px-8 py-4 flex items-center justify-between`}>
           <div className="flex items-center gap-3">
-            <img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40" />
+            <button type="button" onClick={goHome} aria-label="Home" title="Home" className="shrink-0 rounded-xl"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40" /></button>
             <div><h1 className="text-xl font-bold text-white">Job Hunter</h1><p className="text-xs text-gray-400">Swipe to find your next role</p></div>
           </div>
           <div className="flex items-center gap-2">
@@ -598,7 +609,7 @@ function SwipeCard({ job, direction, onApprove, onPass, onDefer }: any) {
           <div className="absolute inset-0 bg-black/20" />
           <div className="absolute bottom-4 left-5 right-5 flex items-center gap-3">
             <div className="w-14 h-14 bg-white rounded-2xl shadow-lg flex items-center justify-center shrink-0"><Building2 className="w-7 h-7 text-gray-700" /></div>
-            <div className="min-w-0"><h2 className="text-xl font-bold text-white truncate">{job.company}</h2><div className="flex items-center gap-2 text-white/90 text-sm mt-0.5"><MapPin className="w-4 h-4" /><span className="truncate">{(job.location || "").split(",")[0]}</span></div></div>
+            <div className="min-w-0"><h2 className="text-xl font-bold text-white truncate">{job.company}</h2><div className="flex items-center gap-2 text-white/90 text-sm mt-0.5"><MapPin className="w-4 h-4" /><span className="truncate">{(job.location || "").split(",")[0]}</span><span aria-hidden="true">·</span><WorkSetupTag setup={job.workSetup} className="shrink-0" /></div></div>
           </div>
         </div>
         {/* Phone: title, scores, Noa's reason, the role. Desktop: title and scores beside
@@ -724,44 +735,41 @@ const PURPOSE: Record<string, string> = {
   web_search: "web search", analyze_cv: "reading CVs", cv_optimizer: "CV advice", tailored_cv: "tailored CVs",
   cover_letter: "cover letters", check_job_status: "link checks", resume_search: "searches",
 };
-/** What the product costs to run, per active user (costreport.py). Ad spend is
-    a separate number, read from Meta once ads run. */
+/** What the product costs to run, per active user (costreport.py): Gemini
+    tokens, the Google searches Gemini runs, every monthly service, paid sources. */
 function RunningCostCard({ c }: { c: any }) {
   if (!c) return <p className="text-sm text-gray-400">Loading the running cost…</p>;
-  const g = c.gemini || {}, h = c.hosting || {}, ps = c.paid_sources || {};
+  const g = c.gemini || {}, ps = c.paid_sources || {}, gr = g.grounding || {};
+  const svc: any[] = c.services || [];
   const from = g.first_day && g.first_day > c.since ? g.first_day : c.since;
   return (
     <div>
       <h3 className="font-semibold text-white mb-3 flex items-center gap-2"><TrendingUp className="w-5 h-5 text-indigo-400" />Running cost</h3>
+      {c.missing?.length ? (
+        <p className="text-xs text-amber-300 mb-2">Not complete: {c.missing.join(", ")} not set yet, so not in the total. Railway → web → Variables, the JH_COST_…_USD_MONTH names below.</p>
+      ) : null}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-        <div className="bg-gray-800 rounded-xl border border-indigo-500/40 py-3 text-center">
-          <div className="text-xl font-bold text-white">{usd(c.per_active_user_usd)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Per active user</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center"
-          title={`The ${c.days} days' cost divided by active user-days (${c.active_user_days ?? 0}): a person who approved or passed on a job counts once for each day they did.`}>
-          <div className="text-xl font-bold text-white">{c.per_active_user_day_usd == null ? "–" : "$" + Number(c.per_active_user_day_usd).toFixed(c.per_active_user_day_usd < 1 ? 3 : 2)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Per active user per day</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center">
-          <div className="text-xl font-bold text-white">{usd(c.total_usd)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Total, {c.days} days</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center">
-          <div className="text-xl font-bold text-white">{c.active_users ?? 0}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Active users</div>
-        </div>
-        <div className="bg-gray-800 rounded-xl border border-gray-700 py-3 text-center">
-          <div className="text-xl font-bold text-white">{usd(g.usd)}</div>
-          <div className="text-xs text-gray-400 mt-0.5">Gemini</div>
-        </div>
+        {([
+          [usd(c.per_active_user_usd), "Per active user", `Total cost of the ${c.days} days (${usd(c.total_usd)}) divided by the active users in them (${c.active_users ?? 0}). An active user approved or passed on at least one job.`],
+          [c.per_active_user_day_usd == null ? "–" : "$" + Number(c.per_active_user_day_usd).toFixed(c.per_active_user_day_usd < 1 ? 3 : 2), "Per active user per day", `Total cost of the ${c.days} days divided by active user-days (${c.active_user_days ?? 0}): each person counts once for every day they approved or passed on a job. What one engaged day of one user costs.`],
+          [usd(c.total_usd), `Total, ${c.days} days`, "Everything the app cost in the window: Gemini (tokens + Google searches), Railway and Meta ads read live, the monthly services typed in Railway, paid job sources past their free allowance. The lines below break it down."],
+          [String(c.active_users ?? 0), "Active users", `People who approved or passed on at least one job in the ${c.days} days (you included; the test account never).`],
+          [usd(g.usd), "Gemini", "All Gemini calls at Google's list price for the model Google ran, plus the Google searches Gemini ran (5,000 free a month, then $14 per 1,000; counted since 13 Dec 2026)."],
+        ] as [string, string, string][]).map(([v, label, help], i) => (
+          <div key={label} className={`bg-gray-800 rounded-xl border py-3 text-center ${i === 0 ? "border-indigo-500/40" : "border-gray-700"}`}>
+            <div className="text-xl font-bold text-white">{v}</div>
+            <div className="text-xs text-gray-400 mt-0.5 flex items-center justify-center gap-1">{label} <InfoTip text={help} /></div>
+          </div>
+        ))}
       </div>
       <ul className="text-xs text-gray-400 mt-2 space-y-0.5">
         <li>From {from} to today. Active = approved or passed on at least one job in that time ({c.active_admins ? "including you" : "not counting you"}; the test account never counts).</li>
-        <li>Gemini: {(g.calls || 0).toLocaleString()} calls at Google's list price{g.test_account_usd ? `, of which ${usd(g.test_account_usd)} the test account` : ""}{g.by_purpose?.length ? ". Most of it: " + g.by_purpose.slice(0, 3).map((b: any) => `${PURPOSE[b.purpose] || b.purpose} ${usd(b.usd)}`).join(", ") : ""}.{g.unpriced?.length ? ` Priced as Flash, no rate on file: ${g.unpriced.join(", ")}.` : ""}</li>
-        <li>Hosting (Railway): {h.set ? `${usd(h.usd)} (${usd(h.month_usd)} a month)` : <span className="text-amber-300">not set yet - JH_HOSTING_USD_MONTH in Railway, so it is not in the total</span>}.</li>
+        <li>Gemini: {usd(g.tokens_usd ?? g.usd)} for {(g.calls || 0).toLocaleString()} calls at Google's list price{g.test_account_usd ? `, of which ${usd(g.test_account_usd)} the test account` : ""}{g.by_purpose?.length ? ". Most of it: " + g.by_purpose.slice(0, 3).map((b: any) => `${PURPOSE[b.purpose] || b.purpose} ${usd(b.usd)}`).join(", ") : ""}.{g.unpriced?.length ? ` Priced as Flash-Lite, no rate on file: ${g.unpriced.join(", ")}.` : ""}</li>
+        <li>Google searches run by Gemini: {usd(gr.usd)} for {(gr.queries || 0).toLocaleString()} queries ({(gr.free_month || 5000).toLocaleString()} free a month, then ${gr.usd_per_1k ?? 14} per 1,000){gr.counted_since ? `, counted since ${gr.counted_since}` : ", not counted before 13 Dec 2026"}.</li>
+        {svc.map((x: any) => (
+          <li key={x.key}>{x.label}: {x.live ? `${usd(x.usd)}, live from ${x.key === "ads" ? "Meta" : "Railway"}${x.note ? ` (${x.note})` : ""}` : x.set ? `${usd(x.usd)} (${usd(x.month_usd)} a month, typed in)` : <span className="text-amber-300">not set yet - {x.env} in Railway, so it is not in the total</span>}{!x.live && x.note ? <span className="text-amber-300"> - {x.note}</span> : null}.</li>
+        ))}
         <li>Paid job sources: {ps.usd === 0 ? "$0, every source is inside its free monthly allowance" : <span className="text-amber-300">past the free allowance: {(ps.over_allowance || []).join(", ")} - not in the total</span>}.</li>
-        <li>Ad spend is not here: it gets its own number, read from Meta, once ads run.</li>
       </ul>
     </div>
   );
@@ -769,17 +777,34 @@ function RunningCostCard({ c }: { c: any }) {
 
 /** The launch numbers (kpis.py): last 7 days, with the 7 days before. */
 const KPI_ROWS: [string, string, string, string][] = [
-  ["active_applicants", "Active applicants", "", "Sent at least one real application. The one to steer by."],
-  ["product_fit", "Product fit", "%", "Of activated users who answered on day 14 or 30, the share who'd be very disappointed without Job Hunter. Fit = 40% or more. All answers so far, latest per person."],
-  ["first_applications", "First applications", "", "People who sent their first real application; median days from sign-up below."],
-  ["new_matches_per_day", "New matches a day", "", "Average matches a search found per person per day, before the 7-a-day cap holds any back."],
-  ["weekly_active_swipers", "Active swipers", "", "Approved or passed on at least one job."],
-  ["approve_rate", "Approve rate", "%", "Approved of swiped, averaged over people who swiped."],
-  ["applied_rate", "Applied rate", "%", "Real applications of approved; marking applied in bulk is not counted."],
-  ["activation_48h", "Activation in 48h", "%", "Sign-ups who approved a job within 48 hours (sign-ups at least 2 days old)."],
-  ["time_to_first_picks", "Time to first picks", " min", "Median minutes from sign-up to the first search finishing."],
-  ["day7_return", "Day-7 return", "%", "Of the sign-ups 8 to 15 days ago, swiped again 6 to 8 days after signing up."],
+  ["active_applicants", "Weekly Active Applicants", "", "How many people sent at least one real application in the last 7 days (the apply engine sent it, or they marked that one job applied; bulk clean-up doesn't count). The number to steer by: people getting real value."],
+  ["product_fit", "Product fit", "%", "Of activated users asked on day 14 or 30 \"If Job Hunter disappeared tomorrow?\", the share answering \"I'd really miss it\" (Sean Ellis test). Fit = 40%+. All answers so far, latest per person; \"stopped using it\" is left out."],
+  ["first_applications", "First applications", "", "How many people sent their FIRST real application in the last 7 days (higher is better: more people reached the core value). Below: the median days from sign-up to that first application (lower is better: they got there faster)."],
+  ["new_matches_per_day", "New matches a day", "", "Jobs the searches found per person per day (average over person-days with at least one), before the 7-a-day cap holds any back. Below: the share of those days under 7 - supply too thin."],
+  ["weekly_active_swipers", "Active swipers", "", "People who approved or passed on at least one job in the last 7 days. Measures engagement with the picks."],
+  ["approve_rate", "Approve rate", "%", "For each person who swiped in the last 7 days: approved / (approved + passed); then the average of those people. Measures how relevant the picks feel."],
+  ["applied_rate", "Applied rate", "%", "For each person who approved in the last 7 days: real applications / approved (capped at 100%); then the average. Measures how much approving turns into applying."],
+  ["activation_48h", "Activation in 48h", "%", "Of the people who signed up in the last 7 days and are at least 48 hours old: the share who approved a first job within 48 hours of signing up."],
+  ["time_to_first_picks", "Time to first picks", " min", "Median minutes from sign-up to the end of the user's first search, for sign-ups in the last 7 days. Lower is better."],
+  ["day7_return", "Day-7 return", "%", "Of the people who signed up 8-15 days ago: the share who swiped again 6 to 8 days after signing up. Early retention."],
 ];
+
+/** A small (i) that shows a definition on hover, or on tap on a phone. */
+function InfoTip({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative inline-flex align-middle" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" aria-label="What this means" onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        className="text-gray-400 hover:text-gray-200 focus:outline-none"><Info className="w-3.5 h-3.5" /></button>
+      {open && (
+        <span role="tooltip" className="absolute z-20 left-1/2 -translate-x-1/2 top-5 w-64 rounded-lg border border-gray-600 bg-gray-900 p-2.5 text-xs font-normal leading-snug text-gray-200 shadow-xl text-left">
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function KpiCard({ k }: { k: any }) {
   if (!k) return <p className="text-sm text-gray-400">Loading the launch numbers…</p>;
   const show = (v: any, unit: string) => v == null ? "–" : `${v}${unit}`;
@@ -791,8 +816,8 @@ function KpiCard({ k }: { k: any }) {
           const r = k.kpis?.[key] || {};
           const up = r.value != null && r.prev != null ? (r.value > r.prev ? "▲" : r.value < r.prev ? "▼" : "") : "";
           return (
-            <div key={key} title={help} className={`bg-gray-800 rounded-xl border py-3 px-3 ${i === 0 ? "border-indigo-500/50" : "border-gray-700"}`}>
-              <div className="text-xs text-gray-400">{label}</div>
+            <div key={key} className={`bg-gray-800 rounded-xl border py-3 px-3 ${i === 0 ? "border-indigo-500/50" : "border-gray-700"}`}>
+              <div className="text-xs text-gray-400 flex items-center gap-1">{label} <InfoTip text={help} /></div>
               <div className="text-xl font-bold text-white mt-0.5">{show(r.value, unit)}</div>
               <div className="text-xs text-gray-400 mt-0.5">
                 {up && <span className={key === "time_to_first_picks" ? (up === "▲" ? "text-red-400" : "text-green-400") : (up === "▲" ? "text-green-400" : "text-red-400")}>{up} </span>}
@@ -805,7 +830,7 @@ function KpiCard({ k }: { k: any }) {
           );
         })}
       </div>
-      <p className="text-xs text-gray-400 mt-2">Hover a number for its definition. People only: not admins, not the test account. "–" = nobody to count yet.</p>
+      <p className="text-xs text-gray-400 mt-2">(i) on each number explains it. "Last 7 days" = the 7 days up to now; "before" = the 7 days before that. People only: not admins, not the test account. "–" = nobody to count yet.</p>
     </div>
   );
 }
@@ -870,7 +895,7 @@ function NoaGreeting({ me, toSwipe, onSwipe, onAddCvOrTitle }: { me: any; toSwip
 
 function DashboardView(p: any) {
   const [showSupport, setShowSupport] = useState(false);
-  const { me, activeTab, setActiveTab, onBackToSwipe, approvedJobs, appliedJobs, deferredJobs, onUnDefer, onMarkApplied, onRemoveQueued, onRetry, approvedCount, rejectedCount, deferredCount, selectedJob, setSelectedJob, onOpenSettings, showSettings, onCloseSettings, onReload, stats } = p;
+  const { onHome, me, activeTab, setActiveTab, onBackToSwipe, approvedJobs, appliedJobs, deferredJobs, onUnDefer, onMarkApplied, onRemoveQueued, onRetry, approvedCount, rejectedCount, deferredCount, selectedJob, setSelectedJob, onOpenSettings, showSettings, onCloseSettings, onReload, stats } = p;
   const [removeTarget, setRemoveTarget] = useState<UiJob | null>(null);
   const [sortBy, setSortBy] = useState<"match" | "date" | "company">("match");
   const isAdmin = me?.role === "admin" || (me as any)?.is_admin;
@@ -915,7 +940,7 @@ function DashboardView(p: any) {
           than two navigations to keep in sync. */}
       <aside className="hidden lg:flex lg:flex-col lg:w-56 xl:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-gray-800 border-r border-gray-700">
         <div className="flex items-center gap-3 px-5 py-5 border-b border-gray-700">
-          <img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40 shrink-0" />
+          <button type="button" onClick={onHome} aria-label="Home" title="Home" className="shrink-0 rounded-xl"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40 shrink-0" /></button>
           <div className="min-w-0"><h1 className="text-base font-bold text-white leading-tight">Job Hunter</h1><p className="text-xs text-gray-400 truncate">{me?.name ? `Hi ${me.name.split(" ")[0]}` : "Manage applications"}</p></div>
         </div>
         <nav className="flex-1 overflow-y-auto no-scrollbar px-3 py-3 space-y-1">
@@ -950,7 +975,7 @@ function DashboardView(p: any) {
       <div className="flex-1 min-w-0">
       <header className="bg-gray-800 border-b border-gray-700 safe-top lg:bg-gray-900">
         <div className={`${SHELL} px-5 lg:px-8 py-4 flex items-center justify-between`}>
-          <div className="flex items-center gap-3"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40 lg:hidden" /><div><h1 className="text-lg font-bold text-white lg:text-2xl">Dashboard</h1><p className="text-xs text-gray-400 lg:hidden">{me?.name ? `Hi ${me.name.split(" ")[0]}` : "Manage applications"}</p></div></div>
+          <div className="flex items-center gap-3"><button type="button" onClick={onHome} aria-label="Home" title="Home" className="shrink-0 rounded-xl lg:hidden"><img src={LOGO} alt="" width={40} height={40} className="w-10 h-10 rounded-xl ring-1 ring-brand-yellow/40" /></button><div><h1 className="text-lg font-bold text-white lg:text-2xl">Dashboard</h1><p className="text-xs text-gray-400 lg:hidden">{me?.name ? `Hi ${me.name.split(" ")[0]}` : "Manage applications"}</p></div></div>
           {/* The rail carries these above lg; two copies on screen at once would
               be the thing a user notices before they notice the extra width. */}
           <div className="flex items-center gap-2 lg:hidden"><button onClick={onBackToSwipe} className="px-3.5 py-2 bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink rounded-xl text-sm font-medium flex items-center gap-2"><Briefcase className="w-4 h-4" />Swipe</button><button onClick={onOpenSettings} aria-label="Settings" className="p-2.5 bg-gray-800 rounded-xl border border-gray-700 active:bg-gray-700"><Settings className="w-5 h-5 text-gray-300" /></button></div>
@@ -2133,7 +2158,7 @@ function JobCard({ job, onSelect, showStatus }: any) {
   return (
     <div className="flex items-center gap-3 p-3.5 bg-gray-800 rounded-xl border border-gray-700 active:border-indigo-500 cursor-pointer" onClick={() => onSelect(job)}>
       <div className="w-12 h-12 bg-gradient-to-br from-indigo-900/40 to-slate-800 rounded-xl flex items-center justify-center shrink-0"><Building2 className="w-6 h-6 text-indigo-400" /></div>
-      <div className="flex-1 min-w-0"><h4 className="font-semibold text-white truncate">{job.title}</h4><p className="text-sm text-gray-400 truncate">{job.company}</p><div className="flex items-center gap-3 mt-0.5">{job.location && <div className="flex items-center gap-1 text-xs text-gray-400"><MapPin className="w-3 h-3" /><span>{job.location.split(",")[0]}</span></div>}{job.timeAgo && <div className="flex items-center gap-1 text-xs text-gray-400"><Clock className="w-3 h-3" /><span>{job.timeAgo}</span></div>}</div></div>
+      <div className="flex-1 min-w-0"><h4 className="font-semibold text-white truncate">{job.title}</h4><p className="text-sm text-gray-400 truncate">{job.company}</p><div className="flex items-center gap-3 mt-0.5">{job.location && <div className="flex items-center gap-1 text-xs text-gray-400"><MapPin className="w-3 h-3" /><span>{job.location.split(",")[0]}</span></div>}<WorkSetupTag setup={job.workSetup} className="text-xs text-gray-400" />{job.timeAgo && <div className="flex items-center gap-1 text-xs text-gray-400"><Clock className="w-3 h-3" /><span>{job.timeAgo}</span></div>}</div></div>
       <div className="flex items-center gap-2 shrink-0"><div className="text-right"><div className="text-base font-bold text-indigo-400">{job.matchScore === null ? "—" : `${job.matchScore}%`}</div><div className="text-[10px] text-gray-400">match</div></div>{showStatus && job.applyStatus && <StatusPill s={job.applyStatus} />}</div>
     </div>
   );
@@ -2335,7 +2360,7 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me }: { job: UiJob; on
       <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} onClick={(e) => e.stopPropagation()} className="bg-gray-900 rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-2xl lg:max-w-[92vw] 2xl:max-w-[1600px] w-full max-h-[88vh] sm:max-h-[94vh] overflow-y-auto no-scrollbar border border-gray-700">
         <div className="sticky top-0 bg-gray-900 border-b border-gray-700 p-5 flex items-center justify-between z-10"><h2 className="text-lg font-bold text-white">Job Details</h2><button onClick={onClose} className="p-2 active:bg-gray-800 rounded-xl"><X className="w-5 h-5 text-gray-400" /></button></div>
         <div className="p-5 space-y-5">
-          <div className="flex items-start gap-4"><div className="w-16 h-16 bg-gradient-to-br from-indigo-900/40 to-slate-800 rounded-2xl flex items-center justify-center shrink-0"><Building2 className="w-8 h-8 text-indigo-400" /></div><div className="flex-1 min-w-0"><h3 className="text-xl font-bold text-white mb-0.5">{job.title}</h3><p className="text-lg text-indigo-400 font-semibold mb-1">{job.company}</p><div className="flex items-center gap-4 text-gray-400 flex-wrap">{job.location && <div className="flex items-center gap-1"><MapPin className="w-4 h-4" /><span className="text-sm">{job.location}</span></div>}{job.timeAgo && <div className="flex items-center gap-1"><Clock className="w-4 h-4" /><span className="text-sm">{job.timeAgo}</span></div>}</div></div></div>
+          <div className="flex items-start gap-4"><div className="w-16 h-16 bg-gradient-to-br from-indigo-900/40 to-slate-800 rounded-2xl flex items-center justify-center shrink-0"><Building2 className="w-8 h-8 text-indigo-400" /></div><div className="flex-1 min-w-0"><h3 className="text-xl font-bold text-white mb-0.5">{job.title}</h3><p className="text-lg text-indigo-400 font-semibold mb-1">{job.company}</p><div className="flex items-center gap-4 text-gray-400 flex-wrap">{job.location && <div className="flex items-center gap-1"><MapPin className="w-4 h-4" /><span className="text-sm">{job.location}</span></div>}<WorkSetupTag setup={job.workSetup} className="text-sm" />{job.timeAgo && <div className="flex items-center gap-1"><Clock className="w-4 h-4" /><span className="text-sm">{job.timeAgo}</span></div>}</div></div></div>
           <div className="grid grid-cols-2 gap-3"><div className="bg-gradient-to-br from-blue-900/20 to-indigo-900/20 rounded-xl p-4 border border-blue-800/50"><div className="text-sm text-gray-400 mb-1">Match Score</div><div className="text-2xl font-bold text-blue-400">{job.matchScore === null ? "—" : `${job.matchScore}%`}</div></div><div className="bg-gradient-to-br from-green-900/20 to-emerald-900/20 rounded-xl p-4 border border-green-800/50"><div className="text-sm text-gray-400 mb-1">Your Strength</div><div className="text-2xl font-bold text-green-400">{job.candidateScore === null ? "—" : `${job.candidateScore}%`}</div></div></div>
           {job.whyFits && <div className="bg-brand-yellow/5 rounded-xl p-4 border border-brand-yellow/55"><h4 className="font-bold text-brand-yellow mb-1.5 flex items-center gap-2"><NoaAvatar size={24} />Why Noa picked this</h4><p className="text-gray-300 text-sm leading-relaxed">{job.whyFits}</p></div>}
           {job.description && <div><h4 className="font-semibold text-white mb-1.5">About the role</h4><p className="text-gray-400 text-sm leading-relaxed whitespace-pre-line">{job.description}</p></div>}
@@ -2417,12 +2442,18 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me }: { job: UiJob; on
   );
 }
 
-function TagInput({ value, onChange, noun = "role", example = "VP Product", tone = "app" }:
-    { value: string[]; onChange: (v: string[]) => void; noun?: string; example?: string; tone?: "app" | "landing" }) {
+const HEBREW = /[\u0590-\u05FF]/;
+
+function TagInput({ value, onChange, noun = "role", example = "VP Product", tone = "app", englishOnly = false }:
+    { value: string[]; onChange: (v: string[]) => void; noun?: string; example?: string; tone?: "app" | "landing"; englishOnly?: boolean }) {
   const [draft, setDraft] = useState("");
   /* "landing": the setup screens wear the landing page's colours (GTM row 24). */
   const L = tone === "landing";
-  const add = () => { const v = draft.trim().replace(/,$/, ""); if (v && !value.includes(v)) onChange([...value, v]); setDraft(""); };
+  /* englishOnly (8 Dec 2026): job postings are matched in English, so a Hebrew
+     title or town never matched anything - new users got 0 picks. */
+  const draftHebrew = englishOnly && HEBREW.test(draft);
+  const hebrewTags = englishOnly ? value.filter((t) => HEBREW.test(t)) : [];
+  const add = () => { const v = draft.trim().replace(/,$/, ""); if (englishOnly && HEBREW.test(v)) return; if (v && !value.includes(v)) onChange([...value, v]); setDraft(""); };
   return (
     <div>
       <div className="flex flex-wrap gap-2 mb-2">
@@ -2431,6 +2462,12 @@ function TagInput({ value, onChange, noun = "role", example = "VP Product", tone
       </div>
       <div className="flex gap-2"><input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); } }} placeholder={`e.g. ${example}`} className={`flex-1 px-4 py-2.5 rounded-xl text-sm ${L ? "border border-[#5f7f6c] bg-[#0c1f17] text-[#fbf6e6] placeholder:text-[#8ba593] focus:outline-none focus:border-[#ffd766]" : "border border-gray-700 bg-gray-800 text-white"}`} /><button aria-label={`Add ${noun}`} onClick={add} className={`px-3.5 rounded-xl flex items-center justify-center ${L ? "bg-[#ffd766] active:bg-[#ffe28f] text-[#1f1a05]" : "bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink"}`}><Plus className="w-5 h-5" /></button></div>
       <p className={`text-xs mt-1.5 ${L ? "text-[#8ba593]" : "text-gray-400"}`}>Press Enter to add each {noun}.</p>
+      {(draftHebrew || hebrewTags.length > 0) && (
+        <p role="alert" className="text-xs mt-1.5 text-amber-300">
+          Please write each {noun} in English (e.g. {example}). Job postings are in English, so I can't match a {noun} written in Hebrew.
+          {hebrewTags.length > 0 && <> Replace: {hebrewTags.join(", ")}.</>}
+        </p>
+      )}
     </div>
   );
 }
@@ -3605,6 +3642,7 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
   const [titles, setTitles] = useState<string[]>(parse(me.job_titles));
   const [keywords, setKeywords] = useState<string[]>(parse(me.keywords));
   const [locations, setLocations] = useState<string[]>(() => { const l = parse(me.locations); return l.length ? l : ["Tel Aviv"]; });
+  const [jobTypes, setJobTypes] = useState<string[]>(parse(me.job_types));
   const [cvName, setCvName] = useState<string>(me.cv_filename || "");
   const [cvRead, setCvRead] = useState(false);
   const [filled, setFilled] = useState<string[]>([]);
@@ -3642,8 +3680,8 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
   const finish = async (dismissed: boolean) => {
     setFinishing(true);
     try {
-      if (titles.length || keywords.length || locations.length) {
-        await api.saveProfile({ job_titles: titles, keywords, locations });
+      if (titles.length || keywords.length || locations.length || jobTypes.length) {
+        await api.saveProfile({ job_titles: titles, keywords, locations, job_types: jobTypes });
       }
       await api.saveSchedule({
         // Daily at the account's hour (11:00 unless changed); Settings changes it.
@@ -3738,9 +3776,10 @@ function OnboardingView({ me, onDone }: { me: any; onDone: () => void }) {
                   {filled.length > 0 && <p className="mt-2">I also added your {(() => { const n = filled.map((f) => ({ linkedin_url: "LinkedIn", phone: "phone", email_address: "email", name: "name" } as any)[f] || f); return n.length > 1 ? n.slice(0, -1).join(", ") + " and " + n[n.length - 1] : n[0]; })()} to your profile.</p>}</>
               : <p>Tell me what to look for. Add a job title or two, and where you want to work.</p>)}
             <div className="space-y-5">
-              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Briefcase className="w-4 h-4 text-[#ffd766]" />Job titles</h3><TagInput tone="landing" value={titles} onChange={setTitles} noun="title" example="Product Manager" /></div>
+              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Briefcase className="w-4 h-4 text-[#ffd766]" />Job titles</h3><TagInput tone="landing" englishOnly value={titles} onChange={setTitles} noun="title" example="Product Manager" /></div>
               <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Sparkles className="w-4 h-4 text-[#ffd766]" />Skills &amp; keywords</h3><TagInput tone="landing" value={keywords} onChange={setKeywords} noun="skill" example="SQL" /></div>
-              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><MapPin className="w-4 h-4 text-[#ffd766]" />Locations</h3><TagInput tone="landing" value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+              <div><h3 className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><MapPin className="w-4 h-4 text-[#ffd766]" />Locations</h3><TagInput tone="landing" englishOnly value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+              <div><h3 id="job-type-setup-h" className="font-medium text-sm mb-2 flex items-center gap-2 text-[#fbf6e6]"><Clock className="w-4 h-4 text-[#ffd766]" />Job type</h3><JobTypePicker tone="landing" labelledBy="job-type-setup-h" value={jobTypes} onChange={setJobTypes} /></div>
             </div>
             <p className="text-xs text-[#8ba593] mt-5">I search every day and bring you up to 7 picks a day. You can change when in Settings.</p>
             <div className="flex gap-2 mt-4">
@@ -3963,7 +4002,7 @@ function NotificationChannels({ me }: { me: any }) {
         </div>
       )}
       {has("email") && (
-        <input value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder="Send alerts to…" className={input} />
+        <input value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder={me.email ? `${me.email} (your sign-in address)` : "Send alerts to…"} className={input} />
       )}
       <div className="flex gap-2 mt-3">
         <button onClick={save} disabled={busy} className="flex-1 py-2.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-xl text-sm font-medium disabled:opacity-60">Save channels</button>
@@ -4211,11 +4250,80 @@ function YourData({ me }: { me: any }) {
   );
 }
 
+/* Full-time / part-time / temporary, any number of them (jobtype.py holds the rules).
+   Nothing chosen = any type, which is where everyone starts. */
+const JOB_TYPES: [string, string][] = [["full_time", "Full-time"], ["part_time", "Part-time"], ["temporary", "Temporary"]];
+function JobTypePicker({ value, onChange, labelledBy, tone }: { value: string[]; onChange: (v: string[]) => void; labelledBy: string; tone?: "landing" }) {
+  const land = tone === "landing";
+  const on = land ? "bg-[#ffd766] border-[#ffd766] text-[#1f1a05]" : "bg-indigo-600 border-indigo-600 text-white";
+  const off = land ? "border-[#2c4a3c] hover:border-[#fbf6e6] text-[#fbf6e6]" : "bg-gray-800 border-gray-700 hover:bg-gray-700 text-gray-200";
+  const others = value.length > 0 && !value.includes("full_time");
+  return (
+    <div>
+      <div role="group" aria-labelledby={labelledBy} className="flex flex-wrap gap-2">
+        {JOB_TYPES.map(([key, label]) => {
+          const sel = value.includes(key);
+          return (
+            <button key={key} type="button" aria-pressed={sel}
+              onClick={() => onChange(sel ? value.filter((v) => v !== key) : [...value, key])}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-1.5 ${sel ? on : off}`}>
+              {sel && <CheckCircle className="w-4 h-4" />}{label}
+            </button>
+          );
+        })}
+      </div>
+      <p className={`text-xs mt-2 ${land ? "text-[#8ba593]" : "text-gray-400"}`}>
+        {value.length === 0 ? "Choose one or more. With none chosen, you get every type." : [
+          value.includes("temporary") && "Temporary includes contract, freelance and maternity cover.",
+          others && "Jobs that don't state a type count as full-time, so expect fewer matches.",
+          !land && "Applies to new searches.",
+        ].filter(Boolean).join(" ")}
+      </p>
+    </div>
+  );
+}
+
+const WORK_SETUPS: [string, string][] = [["onsite", "On-site"], ["hybrid", "Hybrid"], ["remote", "Remote"]];
+/** Work setup (2026-12-12, worksetup.py). Jobs that say a setup you did not pick are
+ *  left out; jobs that say none stay, a little lower when on-site is not picked. */
+function WorkSetupPicker({ value, onChange, labelledBy }: { value: string[]; onChange: (v: string[]) => void; labelledBy: string }) {
+  const on = "bg-indigo-600 border-indigo-600 text-white";
+  const off = "bg-gray-800 border-gray-700 hover:bg-gray-700 text-gray-200";
+  return (
+    <div>
+      <div role="group" aria-labelledby={labelledBy} className="flex flex-wrap gap-2">
+        {WORK_SETUPS.map(([key, label]) => {
+          const sel = value.includes(key);
+          return (
+            <button key={key} type="button" aria-pressed={sel}
+              onClick={() => onChange(sel ? value.filter((v) => v !== key) : [...value, key])}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-1.5 ${sel ? on : off}`}>
+              {sel && <CheckCircle className="w-4 h-4" />}{label}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs mt-2 text-gray-400">
+        {value.length === 0 || value.length === WORK_SETUPS.length ? "Choose one or more. With none chosen, you get every setup." :
+          "Jobs that don't say how they're worked stay in, a little lower. Applies to new searches."}
+      </p>
+    </div>
+  );
+}
+
+/** "Hybrid" / "Remote" / "On-site" / "Setup not stated" on a job card. */
+function WorkSetupTag({ setup, className = "" }: { setup: string; className?: string }) {
+  const label = ({ onsite: "On-site", hybrid: "Hybrid", remote: "Remote" } as Record<string, string>)[setup] || "Setup not stated";
+  return <span className={`inline-flex items-center gap-1 ${className}`}><Building2 className="w-3.5 h-3.5" />{label}</span>;
+}
+
 function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () => void; initialTab?: SettingsTab }) {
   const parseTitles = (v: any): string[] => { if (!v) return []; if (Array.isArray(v)) return v; try { const a = JSON.parse(v); return Array.isArray(a) ? a : String(v).split(",").map((s) => s.trim()).filter(Boolean); } catch { return String(v).split(",").map((s) => s.trim()).filter(Boolean); } };
   const [titles, setTitles] = useState<string[]>(parseTitles(me.job_titles));
   const [keywords, setKeywords] = useState<string[]>(parseTitles(me.keywords));
   const [locations, setLocations] = useState<string[]>(parseTitles(me.locations));
+  const [jobTypes, setJobTypes] = useState<string[]>(parseTitles(me.job_types));
+  const [workSetups, setWorkSetups] = useState<string[]>(parseTitles(me.work_setups));
   const [fullName, setFullName] = useState(me.name || "");
   const [linkedin, setLinkedin] = useState(me.linkedin_url || "");
   const [phone, setPhone] = useState(me.phone || "");
@@ -4291,7 +4399,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
   const save = async () => {
     setSaving(true); setSaved(false);
     try {
-      await api.saveProfile({ name: fullName, phone, linkedin_url: linkedin, job_titles: titles, keywords, locations,
+      await api.saveProfile({ name: fullName, phone, linkedin_url: linkedin, job_titles: titles, keywords, locations, job_types: jobTypes, work_setups: workSetups,
                               sponsorship_local: sponsorLocal, sponsorship_abroad: sponsorAbroad });
       await api.saveApplicationAnswers({
         salary_expectation_min: salaryMin.trim() ? Number(salaryMin.replace(/,/g, "")) : null,
@@ -4411,9 +4519,11 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
           {!isAdmin && <YourData me={me} />}
           </>)}
           {tab === "prefs" && (<>
-          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Briefcase className="w-5 h-5 text-indigo-400" />Job Titles</h3><TagInput value={titles} onChange={setTitles} noun="title" example="VP Product" /></div>
+          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Briefcase className="w-5 h-5 text-indigo-400" />Job Titles</h3><TagInput englishOnly value={titles} onChange={setTitles} noun="title" example="VP Product" /></div>
           <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><Sparkles className="w-5 h-5 text-indigo-400" />Key Skills & Keywords</h3><TagInput value={keywords} onChange={setKeywords} noun="skill" example="experimentation" /></div>
-          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><MapPin className="w-5 h-5 text-indigo-400" />Preferred Locations</h3><TagInput value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+          <div><h3 className="font-semibold text-white mb-3 flex items-center gap-2"><MapPin className="w-5 h-5 text-indigo-400" />Preferred Locations</h3><TagInput englishOnly value={locations} onChange={setLocations} noun="location" example="Tel Aviv" /></div>
+          <div><h3 id="job-type-h" className="font-semibold text-white mb-3 flex items-center gap-2"><Clock className="w-5 h-5 text-indigo-400" />Job Type</h3><JobTypePicker labelledBy="job-type-h" value={jobTypes} onChange={setJobTypes} /></div>
+          <div><h3 id="work-setup-h" className="font-semibold text-white mb-3 flex items-center gap-2"><Building2 className="w-5 h-5 text-indigo-400" />Work Setup</h3><WorkSetupPicker labelledBy="work-setup-h" value={workSetups} onChange={setWorkSetups} /></div>
           </>)}
           {tab === "cv" && (<>
           <div>

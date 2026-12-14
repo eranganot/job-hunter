@@ -2,7 +2,7 @@
 
 Before: a system log signed by Noa - "🎯 3 new role(s) for review", subject "Job Hunter
 Notification", link re-check counts, raw errors, a daily "no new matches today". Now Noa says
-what she found and why; nothing new means no message; errors and link counts stay with the admin.
+what she found and why; an empty day gets one short line (8 Dec 2026); errors and link counts stay with the admin.
 """
 import inspect
 
@@ -165,12 +165,64 @@ def test_the_first_search_pushes_but_does_not_email_twice(env):
     assert len(pushes) == 1 and emails == []
 
 
-def test_nothing_new_says_nothing(env):
+def test_an_empty_day_says_so_once_and_never_by_email(env):
+    """The owner, 8 Dec 2026: an empty day looked like a search that never ran."""
     app, uid, pushes, emails = env
-    assert app._notify_search_result(uid, 0, []) is None                         # nothing new
+    res = app._notify_search_result(uid, 0, [])
+    assert pushes == ["I searched today and found nothing new that fits you. I'll keep looking."]
+    assert emails == [] and res["email"].startswith("skipped")
+    assert app._notify_search_result(uid, 0, []) is None and len(pushes) == 1      # a second run the same day
+
+
+def test_an_empty_day_reaches_telegram(env, monkeypatch):
+    app, uid, pushes, emails = env
+    conn = database.get_db()
+    conn.execute("UPDATE user_profiles SET notification_channel='telegram', telegram_chat_id='42' WHERE user_id=?", (uid,))
+    conn.commit()
+    conn.close()
+    sent = []
+    monkeypatch.setattr(app, "_channel_missing", lambda ch, p: "")
+    monkeypatch.setattr(app, "send_telegram", lambda tok, chat, msg: sent.append((chat, msg)))
+    assert app._notify_search_result(uid, 0, [])["telegram"] == "sent"
+    assert sent[0][0] == "42" and sent[0][1].startswith("Hi Maya,\n\nI searched today and found nothing new")
+
+
+def test_when_an_empty_result_stays_silent(env):
+    app, uid, pushes, emails = env
     assert app._notify_search_result(uid, 0, [], held_n=5, by_user=False) is None  # the scheduler fed the reserve
     assert app._notify_search_result(uid, 0, [], held_n=5, by_user=True) is None   # only dead/stale jobs left
+    assert app._notify_search_result(uid, 0, [], by_user=True) is None             # they pressed search: the app shows it
+    assert app._notify_search_result(uid, 0, [], first_search=True) is None        # the first search has its own email
+    _job(uid, "PM", "Co", "", 80, "https://x.test/9")
+    conn = database.get_db()
+    conn.execute("UPDATE jobs SET released_on=? WHERE user_id=?", (app.entitlements.israel_day(), uid))
+    conn.commit()
+    conn.close()
+    assert app._notify_search_result(uid, 0, []) is None                           # today already brought picks
     assert pushes == [] and emails == []
+
+
+def test_a_search_with_no_jobs_at_all_still_brings_the_reserve(env):
+    """It used to return before the release, so waiting picks came out unannounced."""
+    app, uid, pushes, emails = env
+    conn = database.get_db()
+    conn.execute("INSERT INTO activity_log (user_id, event_type, details) VALUES (?, 'jobs_searched', 'earlier')", (uid,))
+    conn.commit()
+    conn.close()
+    _job(uid, "Senior Product Manager", "Lumen Health", "Fits.", 95, "https://x.test/1")
+    conn = database.get_db()
+    conn.execute("UPDATE jobs SET status='held' WHERE user_id=?", (uid,))
+    conn.commit()
+    conn.close()
+    app._finish_empty_search(uid, False)
+    assert pushes == ["Today's pick is in: Senior Product Manager at Lumen Health. It's very you."]
+
+
+def test_no_picks_message():
+    m = dailymsg.no_picks("Maya", "https://job-hunter.work/app", later=2)
+    assert "https://job-hunter.work/app?view=prefs" in m["body"]
+    assert "2 jobs you saved for later are still waiting" in m["body"]
+    assert "tomorrow" not in m["body"] + m["push"]                                 # not true on every plan
 
 
 def test_a_search_the_user_started_pushes_its_own_picks_without_an_email(env):
@@ -196,3 +248,20 @@ def test_the_search_no_longer_sends_system_lines_to_users():
     # and the button the user presses says so: that is what gives its search picks of its own
     # (2026-11-24: the call also carries priority=PRIORITY_USER - test_search_pileup.py)
     assert 'jobqueue.enqueue(uid, "search", payload={"by_user": True},' in inspect.getsource(app)
+
+
+def test_the_letter_reminds_about_jobs_saved_for_later():
+    """8 Dec 2026: users who got picks but never approved had put them in "later"."""
+    import dailymsg
+    body = dailymsg.new_picks("Dana", [("PM", "Acme", "Fits.")], 3, "https://x.test/app", later=4)["body"]
+    assert "4 jobs you saved for later are still waiting" in body
+    assert "https://x.test/app#deferred" in body
+    assert body.index("#deferred") < body.index("Noa")
+    one = dailymsg.more_picks("", [("PM", "Acme", "")], 1, "https://x.test/app", later=1)["body"]
+    assert "1 job you saved for later is still waiting" in one
+
+
+def test_no_later_line_when_nothing_is_saved():
+    import dailymsg
+    body = dailymsg.new_picks("Dana", [("PM", "Acme", "Fits.")], 3, "https://x.test/app")["body"]
+    assert "saved for later" not in body and "#deferred" not in body
