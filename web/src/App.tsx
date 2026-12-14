@@ -322,6 +322,18 @@ export function SwipeFlow() {
     setAppliedJobs((p) => [{ ...job, status: "applied", applyStatus: "submitted" }, ...p]);
     api.markApplied(job.id).catch(() => {});
   };
+  /* Deciding a deferred job from its details screen (a user, 14 Dec: "if I
+     open the job I want to approve / remove it from the list"). Same calls as
+     the swipe deck: approve = /approve, pass = /reject with a reason. */
+  const onApproveDeferred = (job: UiJob) => {
+    setDeferredJobs((p) => p.filter((j) => j.id !== job.id));
+    setApprovedJobs((p) => (p.some((j) => j.id === job.id) ? p : [{ ...job, status: "approved" }, ...p]));
+    api.approve(job.id).catch(() => {});
+  };
+  const onPassDeferred = (job: UiJob, reason: string) => {
+    setDeferredJobs((p) => p.filter((j) => j.id !== job.id));
+    api.reject(job.id, reason).catch(() => {});
+  };
   const onRemoveQueued = (job: UiJob, reason: string) => {
     setApprovedJobs((p) => p.filter((j) => j.id !== job.id));
     api.reject(job.id, reason).catch(() => {});
@@ -395,6 +407,7 @@ export function SwipeFlow() {
         me={me} activeTab={dashboardTab} setActiveTab={setDashboardTab}
         onBackToSwipe={() => setView("swipe")}
         approvedJobs={approvedJobs} appliedJobs={appliedJobs} deferredJobs={deferredJobs} onUnDefer={unDefer}
+        onApproveDeferred={onApproveDeferred} onPassDeferred={onPassDeferred}
         onMarkApplied={onMarkApplied} onRemoveQueued={onRemoveQueued} onRetry={onRetryApply}
         approvedCount={approvedCount} rejectedCount={rejectedCount} deferredCount={deferredCount} stats={stats}
         selectedJob={selectedJob} setSelectedJob={setSelectedJob}
@@ -895,8 +908,25 @@ function NoaGreeting({ me, toSwipe, onSwipe, onAddCvOrTitle }: { me: any; toSwip
 
 function DashboardView(p: any) {
   const [showSupport, setShowSupport] = useState(false);
-  const { onHome, me, activeTab, setActiveTab, onBackToSwipe, approvedJobs, appliedJobs, deferredJobs, onUnDefer, onMarkApplied, onRemoveQueued, onRetry, approvedCount, rejectedCount, deferredCount, selectedJob, setSelectedJob, onOpenSettings, showSettings, onCloseSettings, onReload, stats } = p;
+  const { onHome, me, activeTab, setActiveTab, onBackToSwipe, approvedJobs, appliedJobs, deferredJobs, onUnDefer, onApproveDeferred, onPassDeferred, onMarkApplied, onRemoveQueued, onRetry, approvedCount, rejectedCount, deferredCount, selectedJob, setSelectedJob, onOpenSettings, showSettings, onCloseSettings, onReload, stats } = p;
   const [removeTarget, setRemoveTarget] = useState<UiJob | null>(null);
+  // Which list the reason sheet is for: the queue's Remove or Deferred's Pass.
+  const [removeFrom, setRemoveFrom] = useState<"queue" | "deferred">("queue");
+  // The details screen offers the decisions of the list the job sits in.
+  const detailActions = (job: UiJob): DetailAction[] => {
+    const close = () => setSelectedJob(null);
+    const act = (name: string, from: string, fn: () => void) => () => { track("job_detail_action", { action: name, from }); close(); fn(); };
+    if (deferredJobs.some((j: UiJob) => j.id === job.id)) return [
+      { label: "Approve", tone: "approve", onClick: act("approve", "deferred", () => onApproveDeferred(job)) },
+      { label: "Pass", tone: "pass", onClick: act("pass", "deferred", () => { setRemoveFrom("deferred"); setRemoveTarget(job); }) },
+      { label: "Move to review", tone: "neutral", onClick: act("move_to_review", "deferred", () => onUnDefer(job)) },
+    ];
+    if (approvedJobs.some((j: UiJob) => j.id === job.id)) return [
+      { label: "Mark applied", tone: "approve", onClick: act("mark_applied", "queue", () => onMarkApplied(job)) },
+      { label: "Remove", tone: "pass", onClick: act("remove", "queue", () => { setRemoveFrom("queue"); setRemoveTarget(job); }) },
+    ];
+    return [];
+  };
   const [sortBy, setSortBy] = useState<"match" | "date" | "company">("match");
   const isAdmin = me?.role === "admin" || (me as any)?.is_admin;
   const [adminSection, setAdminSectionState] = useState<AdminSection>(defaultAdminSection);
@@ -1008,7 +1038,7 @@ function DashboardView(p: any) {
         )}
         {p.locked?.count > 0 && activeTab === "queue" && <div className="mb-4"><LockedMatchesCard locked={p.locked} me={me} compact /></div>}
         <div className="bg-gray-800 rounded-xl border border-gray-700 p-4">
-          {activeTab === "queue" && <QueueTab me={me} jobs={sortJobs(approvedJobs)} onSelectJob={setSelectedJob} onMarkApplied={onMarkApplied} onRemove={(j: UiJob) => setRemoveTarget(j)} onReload={onReload} />}
+          {activeTab === "queue" && <QueueTab me={me} jobs={sortJobs(approvedJobs)} onSelectJob={setSelectedJob} onMarkApplied={onMarkApplied} onRemove={(j: UiJob) => { setRemoveFrom("queue"); setRemoveTarget(j); }} onReload={onReload} />}
           {activeTab === "applied" && <ListTab jobs={sortJobs(appliedJobs)} onSelectJob={setSelectedJob} showStatus stages onReload={onReload} emptyIcon={Rocket} emptyTitle="Nothing applied yet" emptySub="Submitted applications appear here" heading={`${appliedJobs.length} applications submitted`} />}
           {activeTab === "deferred" && <DeferredTab jobs={sortJobs(deferredJobs)} onSelectJob={setSelectedJob} onUnDefer={onUnDefer} onReload={onReload} />}
           {activeTab === "passed" && <PassedTab />}
@@ -1018,8 +1048,8 @@ function DashboardView(p: any) {
         </div>
       </div>
       </div>
-      {selectedJob && <JobDetailModal job={selectedJob} onClose={() => setSelectedJob(null)} onRetry={onRetry} isAdmin={isAdmin} me={me} />}
-      <AnimatePresence>{removeTarget && <RejectReasonSheet job={removeTarget} onPick={(k) => { onRemoveQueued(removeTarget, k ? (REJECT_REASONS[k] || k) : "Removed from queue"); setRemoveTarget(null); }} onUndo={() => setRemoveTarget(null)} />}</AnimatePresence>
+      {selectedJob && <JobDetailModal job={selectedJob} onClose={() => setSelectedJob(null)} onRetry={onRetry} isAdmin={isAdmin} me={me} actions={detailActions(selectedJob)} />}
+      <AnimatePresence>{removeTarget && <RejectReasonSheet job={removeTarget} onPick={(k) => { if (removeFrom === "deferred") onPassDeferred(removeTarget, k ? (REJECT_REASONS[k] || k) : "Passed from deferred"); else onRemoveQueued(removeTarget, k ? (REJECT_REASONS[k] || k) : "Removed from queue"); setRemoveTarget(null); }} onUndo={() => setRemoveTarget(null)} />}</AnimatePresence>
       <AnimatePresence>{showSettings && me && <SettingsModal me={me} initialTab={p.settingsTab} onClose={onCloseSettings} />}</AnimatePresence>
       <AnimatePresence>{showSupport && <SupportModal onClose={() => setShowSupport(false)} />}</AnimatePresence>
     </div>
@@ -1683,18 +1713,21 @@ function RankedRow({ job, rank, onSelect, right, children, selectable, selected,
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline gap-2 flex-wrap">
-            <h4 className="font-semibold text-white truncate">{job.title}</h4>
+            <h4 className="font-semibold text-white line-clamp-2 break-words">{job.title}</h4>
             <span className="text-sm text-gray-400 truncate">{job.company}</span>
             {job.location && <span className="text-xs text-gray-400 truncate">{job.location.split(",")[0]}</span>}
           </div>
           {children}
+          {/* On a phone the button sat beside the title and squeezed it to
+              "Head of..." (a user, 14 Dec); there it goes under the text. */}
+          {right && <div className="sm:hidden mt-2.5">{right}</div>}
         </div>
         <div className="flex items-center gap-3 shrink-0 pl-2">
           <div className="text-right">
             <div className="text-base font-bold text-indigo-400">{job.matchScore === null ? "—" : `${job.matchScore}%`}</div>
             <div className="text-[10px] text-gray-400">match</div>
           </div>
-          {right}
+          {right && <div className="hidden sm:block">{right}</div>}
         </div>
       </div>
     </div>
@@ -2315,7 +2348,14 @@ function TailoredCv({ job, me, isAdmin }: { job: UiJob; me?: any; isAdmin?: bool
 /* "Is this posting still open?" and the cover letter both lived only in the
    legacy dashboard. check-status turned out to have no implementation at all
    (it answered a bare 404), so this is its first working home. */
-function JobDetailModal({ job, onClose, onRetry, isAdmin, me }: { job: UiJob; onClose: () => void; onRetry?: (j: UiJob) => void; isAdmin?: boolean; me?: any }) {
+type DetailAction = { label: string; tone: "approve" | "pass" | "neutral"; onClick: () => void };
+const DETAIL_TONE = {
+  approve: "bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink",
+  pass: "bg-red-600/80 hover:bg-red-600 text-white",
+  neutral: "bg-gray-700 hover:bg-gray-600 text-gray-100",
+};
+
+function JobDetailModal({ job, onClose, onRetry, isAdmin, me, actions }: { job: UiJob; onClose: () => void; onRetry?: (j: UiJob) => void; isAdmin?: boolean; me?: any; actions?: DetailAction[] }) {
   // Cover letters follow the plan (Free none, Premium 10 / month, Expert 30),
   // not the admin role as they did before Phase 5. The server counts and refuses.
   const clLimit = planLimit(me, "cover_letter");
@@ -2437,6 +2477,13 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me }: { job: UiJob; on
           <TailoredCv job={job} me={me} isAdmin={isAdmin} />
           {job.url && <a href={job.url} target="_blank" rel="noreferrer" onClick={() => track("job_link_opened", { link_type: job.linkType, from: "details" })} className="inline-flex items-center gap-1.5 text-indigo-400 text-sm font-medium">{openLabel(job) === "Open" ? "Open job posting" : openLabel(job)} <ExternalLink className="w-3.5 h-3.5" /></a>}
         </div>
+        {actions && actions.length > 0 && (
+          <div className="sticky bottom-0 bg-gray-900 border-t border-gray-700 p-4 safe-bottom flex gap-2">
+            {actions.map((x) => (
+              <button key={x.label} onClick={x.onClick} className={`flex-1 py-3 rounded-xl text-sm font-semibold ${DETAIL_TONE[x.tone]}`}>{x.label}</button>
+            ))}
+          </div>
+        )}
       </motion.div>
     </motion.div>
   );
