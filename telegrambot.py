@@ -78,6 +78,29 @@ def secret_ok(header_value) -> bool:
 
 # ── Bot API ──────────────────────────────────────────────────────────────────
 
+# A dropped connection to api.telegram.org (Sentry 2026-12-15: "[Errno 104]
+# Connection reset by peer" on the reply to /start) is retried once after a short
+# pause. A refusal (HTTP 4xx/5xx, ok:false) is never retried - it would only be
+# refused again. Retrying can at worst repeat a message Telegram got just before
+# the connection dropped; losing it is worse.
+RETRY_PAUSE_SECONDS = 1.0
+
+
+def urlopen_retrying(req, timeout: int):
+    """urlopen, once more after a dropped connection or timeout. Returns the parsed JSON."""
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            if attempt == 2:
+                raise
+            print(f"[telegram] connection dropped ({e}) - trying once more")
+            time.sleep(RETRY_PAUSE_SECONDS)
+
+
 def api(method: str, params: dict, timeout: int = 10) -> dict:
     """One Bot API call; returns `result`, RAISES when Telegram does not accept it."""
     tok = token()
@@ -87,8 +110,7 @@ def api(method: str, params: dict, timeout: int = 10) -> dict:
                                  data=json.dumps(params).encode(), method="POST")
     req.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            out = json.loads(resp.read())
+        out = urlopen_retrying(req, timeout)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Telegram refused {method}: HTTP {e.code} "
                            f"{e.read().decode('utf-8', 'ignore')[:200]}")
@@ -209,6 +231,17 @@ def handle_update(conn, update: dict, update_profile, send=None) -> str:
     `send(chat_id, text)` defaults to the Bot API; tests pass a recorder."""
     send = send or send_message
     msg = update.get("message") or {}
+
+    def say(text, done):
+        # The account change (connect / stop) is already saved when Noa replies; a
+        # reply that cannot be sent must not hide that, and is reported on its own.
+        try:
+            send(chat_id, text)
+            return done
+        except Exception as e:
+            print(f"[telegram] ERROR reply not sent after: {done}: {e}")
+            return f"{done} (reply not sent: {e})"
+
     chat = msg.get("chat") or {}
     if chat.get("type") != "private" or "id" not in chat:
         return "ignored: not a private message"
@@ -222,28 +255,22 @@ def handle_update(conn, update: dict, update_profile, send=None) -> str:
         if arg:
             uid = _take_code(conn, arg)
             if uid is None:
-                send(chat_id, EXPIRED_TEXT)
-                return "refused: unknown or expired code"
+                return say(EXPIRED_TEXT, "refused: unknown or expired code")
             link(conn, update_profile, uid, chat_id)
-            send(chat_id, CONNECTED_TEXT)
-            return f"connected user {uid}"
+            return say(CONNECTED_TEXT, f"connected user {uid}")
         if linked_users(conn, chat_id):
-            send(chat_id, NOTIFY_ONLY_TEXT)
-            return "already connected"
-        send(chat_id, HOW_TO_CONNECT_TEXT)
-        return "start without a code"
+            return say(NOTIFY_ONLY_TEXT, "already connected")
+        return say(HOW_TO_CONNECT_TEXT, "start without a code")
 
     if cmd == "/stop":
         uids = linked_users(conn, chat_id)
         for uid in uids:
             unlink(conn, update_profile, uid)
-        send(chat_id, STOPPED_TEXT)
-        return f"stopped {len(uids)} account(s)"
+        return say(STOPPED_TEXT, f"stopped {len(uids)} account(s)")
 
     # Anything else: notification-only. One fixed answer a day per chat at most.
     now = time.time()
     if now - _last_hint.get(chat_id, 0) >= HINT_EVERY_SECONDS:
         _last_hint[chat_id] = now
-        send(chat_id, NOTIFY_ONLY_TEXT)
-        return "ignored: hinted"
+        return say(NOTIFY_ONLY_TEXT, "ignored: hinted")
     return "ignored"
