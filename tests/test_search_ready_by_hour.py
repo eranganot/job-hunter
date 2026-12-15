@@ -87,3 +87,18 @@ def test_searched_early_means_not_searched_again_at_the_hour(env):
     c.commit()
     c.close()
     assert at(11, 0) == []
+
+
+def test_an_account_waiting_to_be_deleted_gets_no_search(env):
+    """15 Dec 2026: Nofar asked to close her account and stop the job alerts. A
+    pending deletion (users.delete_after) stopped every email but not the daily
+    search, so for the 14-day grace period she would still get picks and alerts."""
+    app, at = env
+    keep, leaving = _users(2, 11)
+    c = database.get_db()
+    c.execute("UPDATE users SET delete_after='2026-12-29 07:41:55' WHERE id=?", (leaving,))
+    c.commit()
+    c.close()
+    assert at(10, 56) == [keep]
+    assert app._scheduled_search_pending(leaving) is False
+    assert app._scheduled_search_pending(keep) is True
