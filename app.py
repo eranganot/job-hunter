@@ -1989,7 +1989,7 @@ def _scheduled_search_pending(user_id, now_utc=None, conn=None) -> bool:
     after 20 s, 500s on /api/me and /api/jobs."""
     now = israel_now(now_utc)
     sql = ("SELECT p.search_hour, p.schedule_frequency, p.search_day_of_week, p.weekdays_only, "
-           "u.role, u.plan, u.plan_until, u.plan_after, u.search_paused_at, u.is_active "
+           "u.role, u.plan, u.plan_until, u.plan_after, u.search_paused_at, u.is_active, u.delete_after "
            "FROM users u JOIN user_profiles p ON p.user_id = u.id WHERE u.id=?")
     if conn is not None:
         r = conn.execute(sql, (user_id,)).fetchone()
@@ -1999,8 +1999,8 @@ def _scheduled_search_pending(user_id, now_utc=None, conn=None) -> bool:
             r = c.execute(sql, (user_id,)).fetchone()
         finally:
             c.close()
-    if not r or r["search_hour"] is None or not r["is_active"]:
-        return False
+    if not r or r["search_hour"] is None or not r["is_active"] or r["delete_after"]:
+        return False                             # a pending deletion gets no search (15 Dec 2026)
     freq, s_dow = _plan_search_schedule(r["schedule_frequency"] or 'daily', r["search_day_of_week"],
                                         {"role": r["role"], "plan": r["plan"], "plan_until": r["plan_until"],
                                          "plan_after": r["plan_after"]})
@@ -2065,7 +2065,9 @@ def _check_scheduled_jobs() -> None:
                 "p.schedule_frequency, p.search_day_of_week, p.apply_day_of_week, p.weekdays_only, p.auto_apply_enabled, "
                 "u.role, u.plan, u.plan_until, u.plan_after, u.search_paused_at, p.job_titles "
                 "FROM users u JOIN user_profiles p ON p.user_id = u.id "
-                "WHERE u.is_active = 1"
+                "WHERE u.is_active = 1 AND u.delete_after IS NULL"
+                # A pending account deletion gets no scheduled search, picks or
+                # alerts, like every email already skips it (Nofar, 15 Dec 2026).
             ).fetchall()
             conn.close()
             # How many searches share each hour today: that sets how early they start.
