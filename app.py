@@ -715,8 +715,8 @@ def send_telegram(token: str, chat_id: str, message: str):
     req   = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            result = json.loads(resp.read())
+        # Once more after a dropped connection (telegrambot.urlopen_retrying, 2026-12-15).
+        result = telegrambot.urlopen_retrying(req, timeout=10)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "ignore")[:200]
         raise RuntimeError(f"Telegram refused the message: HTTP {e.code} {detail}")
