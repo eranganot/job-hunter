@@ -14,6 +14,13 @@ import { enablePush, pushState } from "./lib/push";
 import { initAnalytics, screen as trackScreen, track, resetAnalytics } from "./lib/analytics";
 import { AnalyticsChoice } from "./AnalyticsConsent";
 
+// Decision buttons - one palette app-wide (owner, 2026-12-16), taken from the swipe card.
+const DECISION = {
+  pass: "bg-brand-no hover:bg-brand-no-press active:bg-brand-no-press text-white",
+  approve: "bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-700 text-white",
+  later: "bg-gray-700 hover:bg-gray-600 active:bg-gray-600 text-gray-200",
+};
+
 type View = "swipe" | "dashboard";
 type DashboardTab = "queue" | "applied" | "deferred" | "passed" | "activity" | "analytics" | "admin";
 
@@ -666,10 +673,10 @@ function SwipeCard({ job, direction, onApprove, onPass, onDefer }: any) {
         </div>
         <div className="p-5 lg:px-7 pt-0 space-y-3 lg:max-w-2xl lg:mx-auto lg:w-full">
           <div className="flex gap-3">
-            <motion.button whileTap={{ scale: 0.95 }} onClick={onPass} className="flex-1 py-4 bg-brand-no active:bg-brand-no-press text-white rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2"><X className="w-5 h-5" />Pass</motion.button>
-            <motion.button whileTap={{ scale: 0.95 }} onClick={onApprove} className="flex-1 py-4 bg-indigo-600 active:bg-indigo-700 text-white rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2"><Check className="w-5 h-5" />Approve</motion.button>
+            <motion.button whileTap={{ scale: 0.95 }} onClick={onPass} className={`flex-1 py-4 ${DECISION.pass} rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2`}><X className="w-5 h-5" />Pass</motion.button>
+            <motion.button whileTap={{ scale: 0.95 }} onClick={onApprove} className={`flex-1 py-4 ${DECISION.approve} rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2`}><Check className="w-5 h-5" />Approve</motion.button>
           </div>
-          {onDefer && <motion.button whileTap={{ scale: 0.98 }} onClick={onDefer} className="w-full py-3 bg-gray-700 active:bg-gray-600 text-gray-200 rounded-2xl font-medium flex items-center justify-center gap-2"><Clock className="w-4 h-4" />Decide Later</motion.button>}
+          {onDefer && <motion.button whileTap={{ scale: 0.98 }} onClick={onDefer} className={`w-full py-3 ${DECISION.later} rounded-2xl font-medium flex items-center justify-center gap-2`}><Clock className="w-4 h-4" />Decide Later</motion.button>}
         </div>
       </div>
     </motion.div>
@@ -1556,7 +1563,7 @@ function QueueTab({ me, jobs, onSelectJob, onMarkApplied, onRemove, onReload }: 
             <BulkBar count={bulk.count} total={bulk.total} onAll={bulk.all} onClear={bulk.clear} busy={bulk.busy || sending} msg={sendMsg || bulk.msg}
                      actions={[
                        ...(canAutoApply && me?.auto_apply_live ? [[sending ? "Sending…" : "Auto-apply selected", applySelected, "bg-indigo-600 hover:bg-indigo-700 text-white"]] : []),
-                       ["Remove from queue", bulk.run("reject", "Removed"), "bg-red-600/80 hover:bg-red-600 text-white"]]} />
+                       ["Remove from queue", bulk.run("reject", "Removed"), DECISION.pass]]} />
             <div className="space-y-2">{jobs.map((job: UiJob, i: number) => (
               <QueueJobCard canAutoApply={canAutoApply} ext={ext} key={job.id} job={job} rank={i + 1} onSelect={onSelectJob}
                             onMarkApplied={onMarkApplied} onRemove={onRemove}
@@ -1876,13 +1883,13 @@ function DeferredTab({ jobs, onSelectJob, onUnDefer, onReload }: any) {
       {/* Deferred is where a backlog piles up, which is exactly where deciding
           one job at a time stops being reasonable. */}
       <BulkBar count={b.count} total={b.total} onAll={b.all} onClear={b.clear} busy={b.busy} msg={b.msg}
-               actions={[["Approve", b.run("approve", "Approved"), "bg-emerald-600/80 hover:bg-emerald-600 text-white"],
-                         ["Pass", b.run("reject", "Passed on"), "bg-red-600/80 hover:bg-red-600 text-white"]]} />
+               actions={[["Approve", b.run("approve", "Approved"), DECISION.approve],
+                         ["Pass", b.run("reject", "Passed on"), DECISION.pass]]} />
       <div className="space-y-2">
       {jobs.map((job: UiJob, i: number) => (
         <RankedRow key={job.id} job={job} rank={i + 1} onSelect={onSelectJob}
                    selectable selected={b.sel.has(job.id)} onToggle={b.toggle}
-                   right={<button onClick={(e: any) => { e.stopPropagation(); onUnDefer(job); }} className="px-3 py-2 bg-indigo-600/20 border border-indigo-600/50 text-indigo-200 rounded-lg text-xs font-medium shrink-0">Move to review</button>}>
+                   right={<button onClick={(e: any) => { e.stopPropagation(); onUnDefer(job); }} className={`px-3 py-2 ${DECISION.later} rounded-lg text-xs font-medium shrink-0`}>Move to review</button>}>
           <div className="flex items-center gap-3 mt-1 flex-wrap">
             {job.timeAgo && <span className="text-xs text-gray-400 flex items-center gap-1"><Clock className="w-3 h-3" />{job.timeAgo}</span>}
             <FeedbackBadge job={job} /><LinkBadge job={job} />
@@ -2349,10 +2356,12 @@ function TailoredCv({ job, me, isAdmin }: { job: UiJob; me?: any; isAdmin?: bool
    legacy dashboard. check-status turned out to have no implementation at all
    (it answered a bare 404), so this is its first working home. */
 type DetailAction = { label: string; tone: "approve" | "pass" | "neutral"; onClick: () => void };
+// One look for the decisions on every screen (owner, 2026-12-16): the swipe card's
+// red Pass, green Approve and grey Decide Later / Move to review.
 const DETAIL_TONE = {
-  approve: "bg-brand-yellow hover:bg-brand-yellow-hover active:bg-brand-yellow-press text-ink",
-  pass: "bg-red-600/80 hover:bg-red-600 text-white",
-  neutral: "bg-gray-700 hover:bg-gray-600 text-gray-100",
+  approve: DECISION.approve,
+  pass: DECISION.pass,
+  neutral: DECISION.later,
 };
 
 function JobDetailModal({ job, onClose, onRetry, isAdmin, me, actions }: { job: UiJob; onClose: () => void; onRetry?: (j: UiJob) => void; isAdmin?: boolean; me?: any; actions?: DetailAction[] }) {
