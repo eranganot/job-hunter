@@ -21,6 +21,25 @@ const DECISION = {
   later: "bg-gray-700 hover:bg-gray-600 active:bg-gray-600 text-gray-200",
 };
 
+// The decision buttons, drawn the same way wherever a job is decided (owner,
+// 2026-12-16: "they should look the same and give the same feeling"): Pass and
+// Approve side by side - Pass on the left - and the third choice full width below.
+function DecisionButtons({ onPass, onApprove, passLabel = "Pass", approveLabel = "Approve", later }: {
+  onPass: () => void; onApprove: () => void; passLabel?: string; approveLabel?: string;
+  later?: { label: string; icon: any; onClick: () => void };
+}) {
+  const LaterIcon = later?.icon;
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-3">
+        <motion.button whileTap={{ scale: 0.95 }} onClick={onPass} className={`flex-1 py-4 ${DECISION.pass} rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2`}><X className="w-5 h-5" />{passLabel}</motion.button>
+        <motion.button whileTap={{ scale: 0.95 }} onClick={onApprove} className={`flex-1 py-4 ${DECISION.approve} rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2`}><Check className="w-5 h-5" />{approveLabel}</motion.button>
+      </div>
+      {later && <motion.button whileTap={{ scale: 0.98 }} onClick={later.onClick} className={`w-full py-3 ${DECISION.later} rounded-2xl font-medium flex items-center justify-center gap-2`}><LaterIcon className="w-4 h-4" />{later.label}</motion.button>}
+    </div>
+  );
+}
+
 type View = "swipe" | "dashboard";
 type DashboardTab = "queue" | "applied" | "deferred" | "passed" | "activity" | "analytics" | "admin";
 
@@ -671,12 +690,9 @@ function SwipeCard({ job, direction, onApprove, onPass, onDefer }: any) {
           {job.linkPenalty > 0 && <div><LinkBadge job={job} /></div>}
           </div>
         </div>
-        <div className="p-5 lg:px-7 pt-0 space-y-3 lg:max-w-2xl lg:mx-auto lg:w-full">
-          <div className="flex gap-3">
-            <motion.button whileTap={{ scale: 0.95 }} onClick={onPass} className={`flex-1 py-4 ${DECISION.pass} rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2`}><X className="w-5 h-5" />Pass</motion.button>
-            <motion.button whileTap={{ scale: 0.95 }} onClick={onApprove} className={`flex-1 py-4 ${DECISION.approve} rounded-2xl font-semibold shadow-lg flex items-center justify-center gap-2`}><Check className="w-5 h-5" />Approve</motion.button>
-          </div>
-          {onDefer && <motion.button whileTap={{ scale: 0.98 }} onClick={onDefer} className={`w-full py-3 ${DECISION.later} rounded-2xl font-medium flex items-center justify-center gap-2`}><Clock className="w-4 h-4" />Decide Later</motion.button>}
+        <div className="p-5 lg:px-7 pt-0 lg:max-w-2xl lg:mx-auto lg:w-full">
+          <DecisionButtons onPass={onPass} onApprove={onApprove}
+                           later={onDefer ? { label: "Decide Later", icon: Clock, onClick: onDefer } : undefined} />
         </div>
       </div>
     </motion.div>
@@ -1883,8 +1899,8 @@ function DeferredTab({ jobs, onSelectJob, onUnDefer, onReload }: any) {
       {/* Deferred is where a backlog piles up, which is exactly where deciding
           one job at a time stops being reasonable. */}
       <BulkBar count={b.count} total={b.total} onAll={b.all} onClear={b.clear} busy={b.busy} msg={b.msg}
-               actions={[["Approve", b.run("approve", "Approved"), DECISION.approve],
-                         ["Pass", b.run("reject", "Passed on"), DECISION.pass]]} />
+               actions={[["Pass", b.run("reject", "Passed on"), DECISION.pass],
+                         ["Approve", b.run("approve", "Approved"), DECISION.approve]]} />
       <div className="space-y-2">
       {jobs.map((job: UiJob, i: number) => (
         <RankedRow key={job.id} job={job} rank={i + 1} onSelect={onSelectJob}
@@ -2487,10 +2503,17 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me, actions }: { job: 
           {job.url && <a href={job.url} target="_blank" rel="noreferrer" onClick={() => track("job_link_opened", { link_type: job.linkType, from: "details" })} className="inline-flex items-center gap-1.5 text-indigo-400 text-sm font-medium">{openLabel(job) === "Open" ? "Open job posting" : openLabel(job)} <ExternalLink className="w-3.5 h-3.5" /></a>}
         </div>
         {actions && actions.length > 0 && (
-          <div className="sticky bottom-0 bg-gray-900 border-t border-gray-700 p-4 safe-bottom flex gap-2">
-            {actions.map((x) => (
-              <button key={x.label} onClick={x.onClick} className={`flex-1 py-3 rounded-xl text-sm font-semibold ${DETAIL_TONE[x.tone]}`}>{x.label}</button>
-            ))}
+          <div className="sticky bottom-0 bg-gray-900 border-t border-gray-700 p-4 safe-bottom">
+            {(() => {
+              const pass = actions.find((x) => x.tone === "pass");
+              const ok = actions.find((x) => x.tone === "approve");
+              const other = actions.find((x) => x.tone === "neutral");
+              return pass && ok
+                ? <DecisionButtons onPass={pass.onClick} onApprove={ok.onClick} passLabel={pass.label} approveLabel={ok.label}
+                                   later={other ? { label: other.label, icon: RotateCcw, onClick: other.onClick } : undefined} />
+                : <div className="flex gap-2">{actions.map((x) => (
+                    <button key={x.label} onClick={x.onClick} className={`flex-1 py-3 rounded-xl text-sm font-semibold ${DETAIL_TONE[x.tone]}`}>{x.label}</button>))}</div>;
+            })()}
           </div>
         )}
       </motion.div>
