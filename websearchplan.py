@@ -12,7 +12,12 @@ a ₪150 day. Owner's decisions:
   * shared between users only after a test shows it does not change what a
     user gets (a later step).
 
-Which 3: the first two title phrases plus the broad ATS-site query (the one
+2026-12-16 - OFF by default (owner): "it does not give much value and only burns money
+and tokens". JH_WEB_SEARCH_QUERIES now defaults to 0, so no grounded Gemini call runs;
+set it (Railway) to 3 to bring the capped web search back. The rest of a search -
+job boards, the paid pool, Track B and scoring - is unchanged.
+
+Which 3 (when switched on): the first two title phrases plus the broad ATS-site query (the one
 that finds direct apply links on Greenhouse / Lever / Comeet / Workday), or up
 to three title phrases when there is no broad query.
 """
@@ -23,9 +28,9 @@ FLAG = "web_search_day:%s"
 
 def max_queries() -> int:
     try:
-        return max(0, int((os.environ.get("JH_WEB_SEARCH_QUERIES") or "3").strip()))
+        return max(0, int((os.environ.get("JH_WEB_SEARCH_QUERIES") or "0").strip()))
     except ValueError:
-        return 3
+        return 0
 
 
 def plan(title_queries, broad_query=None, limit=None) -> list:

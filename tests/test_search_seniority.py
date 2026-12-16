@@ -30,6 +30,7 @@ def _prompts(stack, monkeypatch, email, seniority):
     sent = []
     monkeypatch.setattr(gemini, "generate", lambda *a, **k: sent.append(json.dumps([a, k], default=str)) or "[]")
     monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("JH_WEB_SEARCH_QUERIES", "3")   # web search is off by default since 2026-12-16
     app.run_job_search(uid)
     return "\n".join(sent).replace("\\\\n", "\n").replace("\\n", "\n")
 

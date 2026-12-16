@@ -6772,6 +6772,9 @@ class Handler(BaseHTTPRequestHandler):
                 # ships generous on purpose, because nothing here had ever been
                 # measured before the ledger existed.
                 "llm": gemini.usage(),
+                # The web job search's per-run limit as this process reads it
+                # (websearchplan; 0 = off, the default since 2026-12-16).
+                "web_search_queries": __import__("websearchplan").max_queries(),
                 # The 14-day record behind that ceiling. usage() reports only
                 # TODAY, so until this existed the real peak was invisible from
                 # outside the box and the ceiling stayed at its placeholder.
