@@ -2504,6 +2504,9 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me, actions }: { job: 
         </div>
         {actions && actions.length > 0 && (
           <div className="sticky bottom-0 bg-gray-900 border-t border-gray-700 p-4 safe-bottom">
+            {/* Same width as on the swipe card (lg:max-w-2xl, centred), so a wide screen
+                does not stretch the buttons across the whole window. */}
+            <div className="lg:max-w-2xl lg:mx-auto lg:px-7">
             {(() => {
               const pass = actions.find((x) => x.tone === "pass");
               const ok = actions.find((x) => x.tone === "approve");
@@ -2514,6 +2517,7 @@ function JobDetailModal({ job, onClose, onRetry, isAdmin, me, actions }: { job: 
                 : <div className="flex gap-2">{actions.map((x) => (
                     <button key={x.label} onClick={x.onClick} className={`flex-1 py-3 rounded-xl text-sm font-semibold ${DETAIL_TONE[x.tone]}`}>{x.label}</button>))}</div>;
             })()}
+            </div>
           </div>
         )}
       </motion.div>
