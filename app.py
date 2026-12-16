@@ -3548,7 +3548,7 @@ def run_job_search(user_id: int, by_user: bool = False):
                             # keywords + location alone kept a QA lead's Tax Manager jobs.
                             _jt_h = j.get("job_title", "") or ""
                             _score = _kwscore.score(
-                                _title_match(_jt_h) and _pt_h(_jt_h, titles_, []),
+                                _title_match(_jt_h) and _pt_h(_jt_h, titles_, [], strict=True),
                                 j.get("full_description") or j.get("description") or "",
                                 j.get("location") or "", kws_, locs_)
                             if _score is None:

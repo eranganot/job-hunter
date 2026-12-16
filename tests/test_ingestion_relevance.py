@@ -96,7 +96,8 @@ QA = ["Senior QA Engineer", "QA Team Leader", "QA Manager", "Automation QA Engin
                                  "Senior Hardware Engineer", "Senior Cyber Security Engineer",
                                  "Customer Operations Manager", "Senior Product Marketing Manager"])
 def test_qa_titles_drop_roles_that_only_share_a_generic_word(job):
-    assert not passes_title(job, QA, [])
+    # strict = the keyword scoring used when Gemini is down
+    assert not passes_title(job, QA, [], strict=True)
 
 
 @pytest.mark.parametrize("job", ["QA Manager", "QM / QA Manager", "SQA Engineer", "QA Engineer",
@@ -105,12 +106,22 @@ def test_qa_titles_drop_roles_that_only_share_a_generic_word(job):
                                  "Senior Automation Engineer", "Software QA Manager - Embedded",
                                  "Test Automation and Security Team Leader"])
 def test_qa_titles_keep_qa_and_test_roles(job):
+    assert passes_title(job, QA, [], strict=True)
     assert passes_title(job, QA, [])
 
 
-def test_other_roles_keep_their_matches():
-    assert passes_title("VP Product", TITLES, KW)
-    assert passes_title("Group Product Manager", TITLES, KW)
-    assert not passes_title("Program Manager", TITLES, KW)
-    assert passes_title("Business Intelligence Analyst", ["Data Analyst", "BI Analyst"], [])
-    assert passes_title("Software Engineering Manager", ["Engineering Manager", "Team Lead"], [])
+def test_other_roles_keep_their_matches_in_strict_mode():
+    assert passes_title("VP Product", TITLES, KW, strict=True)
+    assert passes_title("Group Product Manager", TITLES, KW, strict=True)
+    assert not passes_title("Program Manager", TITLES, KW, strict=True)
+    assert passes_title("Business Intelligence Analyst", ["Data Analyst", "BI Analyst"], [], strict=True)
+    assert passes_title("Software Engineering Manager", ["Engineering Manager", "Team Lead"], [], strict=True)
+    # a broader title of the user's own role, and a role word from another of their titles
+    assert passes_title("Senior Software Engineer", ["AI / LLM Software Engineer"], [], strict=True)
+    assert passes_title("Data Engineer", ["AI Engineer", "Data Scientist"], [], strict=True)
+
+
+def test_the_normal_gate_is_unchanged():
+    # Replayed on every user's jobs: the default gate decides exactly as before.
+    assert passes_title("Tax Manager", QA, [])
+    assert passes_title("Agentic Software Engineer", ["AI Engineer", "LLM Engineer"], [])
