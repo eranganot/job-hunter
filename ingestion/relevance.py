@@ -131,8 +131,80 @@ def passes_location(location: str, user_locations: list[str],
     return False
 
 
+# Words every title shares. token_set_ratio scores a title by its common
+# tokens, so with these alone "Tax Manager" matched "QA Manager" (86) and
+# "Senior Backend Engineer" matched "Senior QA Engineer" (91): for a user whose
+# role is named by one short word the title gate let everything through
+# (Hezi, 16 Dec 2026, when Gemini was out of credits and nothing else filtered).
+_GENERIC_TITLE_WORDS = {
+    "senior", "sr", "junior", "jr", "mid", "lead", "leader", "leading", "head", "of", "the",
+    "and", "for", "in", "to", "a", "an", "manager", "mgr", "management", "engineer",
+    "engineering", "director", "team", "group", "principal", "staff", "chief", "officer",
+    "vp", "vice", "president", "developer", "programmer", "specialist", "associate", "assistant", "consultant",
+    "expert", "executive", "coordinator", "i", "ii", "iii", "iv", "1", "2", "3",
+    # broad enough that sharing them says nothing about the role
+    "software", "technical", "tech", "technology", "digital", "global",
+}
+
+
+def _core_words(norm_title: str) -> set:
+    return {w for w in norm_title.split() if w not in _GENERIC_TITLE_WORDS}
+
+
+# Role words that name the same job. One group per role; a user word in a group
+# matches any word of that group in the job title ("QA Manager" ~ "Test Manager").
+_SAME_ROLE_WORDS = [
+    {"qa", "sqa", "qe", "test", "testing", "tester", "quality", "verification", "validation"},
+    {"devops", "sre", "reliability", "platform"},
+    {"ux", "ui", "design", "designer"},
+    {"hr", "people", "talent", "personnel"},
+    {"bi", "intelligence", "analytics", "insights", "data"},
+    {"ml", "ai", "mlops", "machine", "learning", "llm", "genai"},
+    {"pm", "product"},
+    {"frontend", "front"},
+    {"backend", "back"},
+    {"fullstack", "full"},
+]
+
+
+def _word_matches(core: str, words: set) -> bool:
+    for group in _SAME_ROLE_WORDS:
+        if core in group and words & group:
+            return True
+    for w in words:
+        if w == core:
+            return True
+        if len(core) <= 3 and w.endswith(core) and len(w) <= len(core) + 1:
+            return True                  # "sqa" for "qa"
+        if len(core) >= 5 and len(w) >= 5 and w[:5] == core[:5]:
+            return True                  # "automation" / "automated", "analytics" / "analytical"
+    return False
+
+
+def _shares_core(job_norm: str, user_titles) -> bool:
+    """True when the job title carries a word that names the user's role - from any
+    of their titles ("Data Engineer" for a Data Scientist + AI Engineer) - or has no
+    role word of its own ("Senior Software Engineer" is a broader version of "AI
+    Software Engineer"). False only when the job names a different role and shares
+    nothing but generic words ("Tax Manager" for "QA Manager"). Replayed on 13,512 real
+    jobs of 196 users (16 Dec 2026) before it shipped."""
+    words = set(job_norm.split())
+    if not _core_words(job_norm):
+        return True
+    cores = set()
+    for t in user_titles:
+        cores |= _core_words(normalize_title(t))
+    if not cores:
+        return True
+    return any(_word_matches(c, words) for c in cores)
+
+
 def passes_title(title: str, user_titles: list[str],
-                 user_keywords: list[str], threshold: float = 80.0) -> bool:
+                 user_keywords: list[str], threshold: float = 80.0, strict: bool = False) -> bool:
+    """strict=True also needs a role word (_shares_core). Only the keyword scoring
+    used when Gemini is down asks for it: on a normal day Gemini scores "Tax Manager"
+    low for a QA lead, and replaying strict on every search (13,512 jobs, 196 users,
+    16 Dec 2026) dropped 30 jobs users had approved or applied to."""
     # No titles to match against → don't filter on title (let the AI scorer decide).
     if not user_titles:
         return True
@@ -145,8 +217,8 @@ def passes_title(title: str, user_titles: list[str],
             continue
         if tg in nt or nt in tg:         # substring (e.g. "product manager" ⊂ "senior product manager")
             return True
-        if _ratio(nt, tg) >= threshold:  # fuzzy whole-title (token-set ratio)
-            return True
+        if _ratio(nt, tg) >= threshold and (not strict or _shares_core(nt, user_titles)):
+            return True                  # fuzzy whole-title (token-set ratio) + the word that makes it this role
 
     # No single-shared-word fallback: with a title like "Forward Deployment
     # Engineer" present, a lone shared word ("engineer", "lead") would let through

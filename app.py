@@ -3541,35 +3541,27 @@ def run_job_search(user_id: int, by_user: bool = False):
                             "Using keyword heuristic scoring — results may be limited. "
                             "Set GEMINI_API_KEY or ANTHROPIC_API_KEY in Railway to enable AI scoring.")
                         out_ = []
+                        import keywordscore as _kwscore
+                        from ingestion.relevance import passes_title as _pt_h
                         for j in batch_:
-                            _t = (j.get("job_title") or "").lower()
-                            _desc = (j.get("full_description") or j.get("description") or "").lower()
-                            _loc = (j.get("location") or "").lower()
-                            _score = 0
-                            # Title match — use same 4-pass logic as collection filter
-                            if _title_match(j.get("job_title", "")):
-                                _score += 50
-                            # Keyword match in description (up to +20)
-                            for _kw in kws_:
-                                if _kw.lower() in _desc:
-                                    _score += 5
-                                if _score >= 70:
-                                    break
-                            # Location match
-                            for _lp in locs_:
-                                if _lp.lower() in _loc or "remote" in _loc or "israel" in _loc:
-                                    _score += 10
-                                    break
-                            if _score >= 30:
-                                _jc = dict(j)
-                                _jc["candidate_score"] = min(_score, 95)
-                                _jc["match_score"] = _jc["candidate_score"]
-                                _jc.setdefault("found_date", today)
-                                _jc.setdefault("source", j.get("source", "greenhouse/lever"))
-                                _jc.setdefault("fit_reason", "Matched by title and skills")
-                                _jc.setdefault("description", j.get("description") or j.get("job_title", ""))
-                                _jc.setdefault("publish_date", None)
-                                out_.append(_jc)
+                            # A title match is required (16 Dec 2026, keywordscore.py):
+                            # keywords + location alone kept a QA lead's Tax Manager jobs.
+                            _jt_h = j.get("job_title", "") or ""
+                            _score = _kwscore.score(
+                                _title_match(_jt_h) and _pt_h(_jt_h, titles_, [], strict=True),
+                                j.get("full_description") or j.get("description") or "",
+                                j.get("location") or "", kws_, locs_)
+                            if _score is None:
+                                continue
+                            _jc = dict(j)
+                            _jc["candidate_score"] = min(_score, 95)
+                            _jc["match_score"] = _jc["candidate_score"]
+                            _jc.setdefault("found_date", today)
+                            _jc.setdefault("source", j.get("source", "greenhouse/lever"))
+                            _jc.setdefault("fit_reason", "Matched by title and skills")
+                            _jc.setdefault("description", j.get("description") or j.get("job_title", ""))
+                            _jc.setdefault("publish_date", None)
+                            out_.append(_jc)
                         print(f"[search] Heuristic: {len(batch_)} -> {len(out_)} passed")
                         return out_
 
