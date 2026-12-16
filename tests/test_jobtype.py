@@ -131,6 +131,7 @@ def _search(stack, monkeypatch, email, types):
         return json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(kept)}]}}]})
     monkeypatch.setattr(gemini, "generate", ai)
     monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("JH_WEB_SEARCH_QUERIES", "3")   # web search is off by default since 2026-12-16
     stack["app"].run_job_search(uid)
     db = stack["db"].get_db()
     try:

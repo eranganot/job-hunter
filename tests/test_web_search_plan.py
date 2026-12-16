@@ -15,8 +15,17 @@ T = ["PM jobs in Tel Aviv", "Senior PM jobs in Tel Aviv", "Product Lead jobs in 
 BROAD = "PM startup Israel site:greenhouse.io"
 
 
-def test_two_titles_and_the_broad_ats_query(monkeypatch):
+def test_web_search_is_off_by_default(monkeypatch):
+    """Owner, 2026-12-16: little value for the money - off unless Railway turns it on."""
     monkeypatch.delenv("JH_WEB_SEARCH_QUERIES", raising=False)
+    assert websearchplan.max_queries() == 0
+    assert websearchplan.plan(T, BROAD) == []
+    monkeypatch.setenv("JH_WEB_SEARCH_QUERIES", "not-a-number")
+    assert websearchplan.plan(T, BROAD) == []
+
+
+def test_two_titles_and_the_broad_ats_query(monkeypatch):
+    monkeypatch.setenv("JH_WEB_SEARCH_QUERIES", "3")
     assert websearchplan.plan(T, BROAD) == T[:2] + [BROAD]
     assert websearchplan.plan(T, None) == T[:3]
     assert websearchplan.plan(T[:1], BROAD) == [T[0], BROAD]
@@ -36,7 +45,7 @@ JOB = {"job_title": "Product Manager", "title": "Product Manager", "company": "A
 
 
 def test_a_second_search_the_same_day_skips_the_web_search(stack, mails, monkeypatch):
-    monkeypatch.delenv("JH_WEB_SEARCH_QUERIES", raising=False)
+    monkeypatch.setenv("JH_WEB_SEARCH_QUERIES", "3")    # switched on, as Railway would
     app = stack["app"]
     c, uid = _new_user(stack, "wsplan-1@example.test")
     c.post_json("/api/save-profile", {"job_titles": ["Product Manager", "Senior Product Manager", "Product Lead",
@@ -58,3 +67,24 @@ def test_a_second_search_the_same_day_skips_the_web_search(stack, mails, monkeyp
     app.run_job_search(uid, by_user=True)
     assert calls.count("web_search") == first           # "search now" later that day: none
     assert any(p and p != "web_search" for p in calls)  # the rest of the search still ran
+
+
+def test_a_search_runs_no_web_search_by_default_and_the_rest_still_runs(stack, mails, monkeypatch):
+    monkeypatch.delenv("JH_WEB_SEARCH_QUERIES", raising=False)
+    app = stack["app"]
+    c, uid = _new_user(stack, "wsplan-off@example.test")
+    c.post_json("/api/save-profile", {"job_titles": ["Product Manager", "Product Lead"],
+                                      "keywords": ["B2B"], "locations": ["Tel Aviv"], "seniority": "Senior"})
+
+    def no_net(*a, **k):
+        raise OSError("no network in tests")
+    monkeypatch.setattr(socket, "create_connection", no_net)
+    monkeypatch.setattr(boardsearch, "search", lambda *a, **k: ([dict(JOB)], {
+        "boards": 1, "asked": 1, "postings": 1, "by_ats": {}, "not_reached": 0, "seconds": 0}))
+    calls = []
+    monkeypatch.setattr(gemini, "generate", lambda *a, **k: calls.append(k.get("purpose")) or "[]")
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+
+    app.run_job_search(uid)
+    assert calls.count("web_search") == 0
+    assert any(p and p != "web_search" for p in calls)  # scoring etc. still ran
