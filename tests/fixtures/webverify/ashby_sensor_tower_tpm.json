@@ -1,0 +1,103 @@
+{
+ "jobs": [
+  {
+   "id": "892f8e82-b9c5-4b0f-b26c-cb178dcb1ec6",
+   "title": "Technical Product Manager",
+   "location": "Culver City, CA, US",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/892f8e82-b9c5-4b0f-b26c-cb178dcb1ec6"
+  },
+  {
+   "id": "d525ffaf-cfe2-4722-b474-5f70d2da9e3c",
+   "title": "Technical Product Manager",
+   "location": "San Francisco, CA, US",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/d525ffaf-cfe2-4722-b474-5f70d2da9e3c"
+  },
+  {
+   "id": "9ca36d75-9e22-4e43-a3ea-dc7d8db88eee",
+   "title": "Technical Product Manager",
+   "location": "Vancouver, Canada",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/9ca36d75-9e22-4e43-a3ea-dc7d8db88eee"
+  },
+  {
+   "id": "ea1c35c3-9e37-4b73-ae2c-20a5aee6d8e3",
+   "title": "Technical Product Manager",
+   "location": "Seattle, WA, US",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/ea1c35c3-9e37-4b73-ae2c-20a5aee6d8e3"
+  },
+  {
+   "id": "08065bca-bd47-4588-a1a8-58de5db5473d",
+   "title": "Technical Product Manager",
+   "location": "London, UK",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/08065bca-bd47-4588-a1a8-58de5db5473d"
+  },
+  {
+   "id": "b53bab10-b626-4d5c-8a54-96a5e26494a6",
+   "title": "Technical Product Manager",
+   "location": "Lisbon, Portugal",
+   "secondaryLocations": [
+    {
+     "location": "Lisbon, Portugal",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "Lisbon ",
+       "addressCountry": "Portugal",
+       "addressLocality": "Lisbon"
+      }
+     }
+    }
+   ],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/b53bab10-b626-4d5c-8a54-96a5e26494a6"
+  },
+  {
+   "id": "ec65b463-dfab-479c-80f5-280faed74faa",
+   "title": "Technical Product Manager",
+   "location": "Warsaw, Poland",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/ec65b463-dfab-479c-80f5-280faed74faa"
+  },
+  {
+   "id": "dacd5f03-1ba6-4cdb-9199-b3b257d64c28",
+   "title": "Technical Product Manager",
+   "location": "Krakow, Poland",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/dacd5f03-1ba6-4cdb-9199-b3b257d64c28"
+  },
+  {
+   "id": "317d2e53-1099-4c6c-ad49-fc8eeb673cfa",
+   "title": "Technical Product Manager",
+   "location": "Toronto, Canada",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/317d2e53-1099-4c6c-ad49-fc8eeb673cfa"
+  },
+  {
+   "id": "9c616c1a-7182-4cca-86cc-744c71e927c9",
+   "title": "Technical Product Manager",
+   "location": "S\u00e3o Paulo, Brazil",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/9c616c1a-7182-4cca-86cc-744c71e927c9"
+  },
+  {
+   "id": "33a882c8-6994-4a7c-aabd-3dff4466015b",
+   "title": "Technical Product Manager",
+   "location": "Buenos Aires, Argentina",
+   "secondaryLocations": [],
+   "isRemote": true,
+   "jobUrl": "https://jobs.ashbyhq.com/sensor-tower/33a882c8-6994-4a7c-aabd-3dff4466015b"
+  }
+ ]
+}
