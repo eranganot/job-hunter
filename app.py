@@ -7945,6 +7945,68 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        # Why did this user get these jobs? (owner, 2026-12-17: a user said Noa's picks
+        # ignore his titles and location.) Read-only: the user's saved preferences, then
+        # their latest jobs with source, scores, status, and what the title/location
+        # relevance gate says about each one TODAY - so a job that reached the user
+        # without passing the gate stands out.
+        _rm = re.match(r"^/api/admin/users/(\d+)/relevance$", path)
+        if _rm:
+            user = self.require_auth()
+            if not user or user.get("role") != "admin":
+                self.send_json({"error": "Forbidden"}, 403)
+                return
+            _uid = int(_rm.group(1))
+            try:
+                _lim = max(1, min(300, int((qs.get("limit") or ["80"])[0])))
+            except ValueError:
+                _lim = 80
+            conn = database.get_db()
+            try:
+                prof = conn.execute("SELECT * FROM user_profiles WHERE user_id=?", (_uid,)).fetchone()
+                if prof is None:
+                    self.send_json({"error": "No profile for that user"}, 404)
+                    return
+                prof = dict(prof)
+                def _list(v):
+                    try:
+                        out = json.loads(v or "[]")
+                        return out if isinstance(out, list) else [out]
+                    except (TypeError, ValueError):
+                        return [v]
+                titles, keywords = _list(prof.get("job_titles")), _list(prof.get("keywords"))
+                locations = _list(prof.get("locations")) or ["Tel Aviv"]
+                rows = conn.execute(
+                    "SELECT id, title, company, location, source, status, match_score, candidate_score, "
+                    "feedback_penalty, found_date, released_on, release_kind, why_relevant, notes "
+                    "FROM jobs WHERE user_id=? ORDER BY id DESC LIMIT ?", (_uid, _lim)).fetchall()
+                reasons = [dict(r) for r in conn.execute(
+                    "SELECT reason, count FROM pass_reason_stats WHERE user_id=? ORDER BY count DESC", (_uid,)).fetchall()]
+            finally:
+                conn.close()
+            jobs = []
+            for r in rows:
+                r = dict(r)
+                try:
+                    r["gate_today"] = zeropicks.gate_verdict(r.get("title") or "", r.get("location") or "",
+                                                             titles, locations, keywords) or "pass"
+                except Exception as e:
+                    r["gate_today"] = f"error: {e}"
+                r["why_relevant"] = (r.get("why_relevant") or "")[:240]
+                r["notes"] = (r.get("notes") or "")[:160]
+                jobs.append(r)
+            self.send_json({
+                "user_id": _uid,
+                "profile": {k: prof.get(k) for k in (
+                    "job_titles", "keywords", "locations", "seniority", "job_types", "work_setups",
+                    "min_salary", "current_employer", "updated_at", "updated_date") if k in prof},
+                "titles_used": titles, "locations_used": locations, "keywords_used": keywords,
+                "gate_enabled": __import__("ingestion.relevance", fromlist=["gate_enabled"]).gate_enabled(),
+                "pass_reasons": reasons,
+                "jobs": jobs,
+            })
+            return
+
         if path == "/api/admin/users":
             user = self.require_auth()
             if not user or user.get("role") != "admin":
