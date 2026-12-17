@@ -15,14 +15,25 @@ from ingestion.relevance import passes, passes_location
 TA_JOB = "Tel Aviv-Yafo, Israel"
 
 
-@pytest.mark.parametrize("town", ["Dimona", "Ganei Tikva", "Kibbutz Mishmar HaEmek", "Yokneam",
-                                  "Krayot", "Jerusalem", "Kiryat Shmona", "Moshav Nahalal",
-                                  "Jezreel Valley", "Northern Israel", "Beer-Sheva", "Ra'anana",
-                                  "Herzelia", "Modi'in"])
+@pytest.mark.parametrize("town", ["Dimona", "Ganei Tikva", "Kibbutz Mishmar HaEmek",
+                                  "Krayot", "Kiryat Shmona", "Moshav Nahalal",
+                                  "Jezreel Valley", "Northern Israel"])
 def test_a_user_anywhere_in_israel_gets_israeli_jobs(town):
+    """A region, or only small places: any Israeli job (8 Dec 2026). A user who names a
+    city with a job market gets only that city since 17 Dec - see the next test."""
     assert is_israeli_place(town)
     assert passes_location(TA_JOB, [town])
     assert passes_location("Haifa, Israel", [town])
+
+
+@pytest.mark.parametrize("town, own_job", [("Yokneam", "Yokneam, Israel"), ("Jerusalem", "Jerusalem, Israel"),
+                                           ("Beer-Sheva", "Beer Sheva, Israel"), ("Ra'anana", "Raanana, Israel"),
+                                           ("Herzelia", "Herzliya, Israel"), ("Modi'in", "Modiin, Israel")])
+def test_a_city_user_gets_that_city(town, own_job):
+    """City-only (owner, 17 Dec 2026)."""
+    assert is_israeli_place(town)
+    assert passes_location(own_job, [town])
+    assert not passes_location(TA_JOB, [town])
 
 
 def test_whole_words_only():

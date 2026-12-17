@@ -19,7 +19,8 @@ KW = ["AI", "personalization", "product"]
 # ---- geography ----------------------------------------------------------
 
 def test_israel_office_jobs_pass():
-    assert passes("Senior Product Manager", "Herzliya, Israel", TITLES, LOCS, KW)
+    # City-only since 17 Dec 2026: a Tel Aviv user gets Tel Aviv, and jobs naming no city
+    assert not passes("Senior Product Manager", "Herzliya, Israel", TITLES, LOCS, KW)
     assert passes("Group Product Manager", "Tel Aviv-Yafo, Israel", TITLES, LOCS, KW)
     assert passes("Head of Product", "Israel (Hybrid)", TITLES, LOCS, KW)
 
@@ -74,7 +75,7 @@ def test_wrong_role_in_israel_is_dropped():
 
 
 def test_product_variants_pass():
-    assert passes("VP Product", "Ramat Gan, Israel", TITLES, LOCS, KW)
+    assert passes("VP Product", "Tel Aviv, Israel", TITLES, LOCS, KW)
     assert passes("Sr. Product Manager", "Tel Aviv, Israel", TITLES, LOCS, KW)
 
 
