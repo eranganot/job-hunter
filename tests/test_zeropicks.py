@@ -36,7 +36,7 @@ def test_the_verdict_agrees_with_the_gate_it_explains(title, loc):
 
 
 def test_the_verdict_names_the_half_that_failed():
-    assert zeropicks.gate_verdict("Backend Engineer", "Herzliya, Israel", TITLES, LOCS, KW) == "title"
+    assert zeropicks.gate_verdict("Backend Engineer", "Tel Aviv, Israel", TITLES, LOCS, KW) == "title"
     assert zeropicks.gate_verdict("Head of Product", "London, UK", TITLES, LOCS, KW) == "location"
     assert zeropicks.gate_verdict("Data Engineer", "Remote - US", TITLES, LOCS, KW) == "both"
 

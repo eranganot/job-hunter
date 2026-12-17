@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 
 from .models import normalize_title
-from .il_places import is_israeli_place, is_israeli_job_location
+from .il_places import is_israeli_place, is_israeli_job_location, wanted_cities, job_cities
 
 try:
     from rapidfuzz import fuzz as _f
@@ -115,7 +115,14 @@ def passes_location(location: str, user_locations: list[str],
     # Israel-aware geographic match (covers Tel Aviv / Herzliya / "..., Israel" / Hybrid-in-Israel)
     if _user_is_israel(user_locations) and (any(t in loc for t in _IL_TOKENS)
                                             or is_israeli_job_location(loc)):
-        return True
+        # City-only (owner, 2026-12-17): a user who named cities gets jobs in those
+        # cities - "Tel Aviv" is not Herzliya or Haifa. A job naming no city is kept;
+        # a user who wrote the country or a region keeps the broad match.
+        wanted = wanted_cities(user_locations)
+        if wanted is None:
+            return True
+        got = job_cities(location or "")
+        return (not got) or bool(got & wanted)
     # user-listed PLACE tokens — work-mode words excluded so "hybrid" never
     # counts as a location (a "Hybrid - London" job must NOT match an IL user).
     toks: set[str] = set()
