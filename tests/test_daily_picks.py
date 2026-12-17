@@ -372,3 +372,56 @@ def test_reserve_respects_the_work_setup_chosen_after_the_search(stack):
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
     released = {i for i, _u in _release(stack, uid, now=tomorrow)}
     assert released == {held[1], held[2]}
+
+
+def _set_prefs(stack, uid, titles, locations):
+    db = stack["db"].get_db()
+    try:
+        db.execute("UPDATE user_profiles SET job_titles=?, locations=?, keywords='[]' WHERE user_id=?",
+                   (json.dumps(titles), json.dumps(locations), uid))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _relocate(stack, job_id, location):
+    db = stack["db"].get_db()
+    try:
+        db.execute("UPDATE jobs SET location=? WHERE id=?", (location, job_id))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_reserve_respects_the_titles_and_locations_chosen_after_the_search(stack):
+    """2026-12-17 (Shay): his search of 13 Dec started two minutes before he saved new
+    titles, so it held jobs for his OLD product titles; for four days the reserve
+    released them as "today's picks" (an Application Security Engineer for a demand-gen
+    marketer). The release now checks the titles and locations he wants today, with
+    the search's own gate - same rule as job type and work setup."""
+    _c, uid = _fresh_user(stack, "dp-titles@example.test")
+    _search(stack, uid, list(range(60, 70)))
+    _release(stack, uid)
+    held = [i for i, st in _status(stack, uid).items() if st == entitlements.HELD]
+    assert len(held) == 3
+    _retitle(stack, held[0], "Application Security Engineer"); _relocate(stack, held[0], "Herzliya")
+    _retitle(stack, held[1], "Senior Demand Generation Manager"); _relocate(stack, held[1], "Tel Aviv")
+    _retitle(stack, held[2], "Demand Generation Manager"); _relocate(stack, held[2], "London, UK")
+    _set_prefs(stack, uid, ["Demand Generation Manager"], ["Tel Aviv"])   # changed after the search
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    released = {i for i, _u in _release(stack, uid, now=tomorrow)}
+    assert released == {held[1]}
+    assert _status(stack, uid)[held[0]] == entitlements.HELD    # kept back, never shown
+    assert _status(stack, uid)[held[2]] == entitlements.HELD
+
+
+def test_reserve_title_check_follows_the_gate_switch(stack, monkeypatch):
+    monkeypatch.setenv("INGEST_RELEVANCE_GATE", "0")
+    _c, uid = _fresh_user(stack, "dp-titles-off@example.test")
+    _search(stack, uid, list(range(60, 70)))
+    _release(stack, uid)
+    held = [i for i, st in _status(stack, uid).items() if st == entitlements.HELD]
+    _retitle(stack, held[0], "Application Security Engineer")
+    _set_prefs(stack, uid, ["Demand Generation Manager"], ["Tel Aviv"])
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    assert len(_release(stack, uid, now=tomorrow)) == 3        # gate off: released as before

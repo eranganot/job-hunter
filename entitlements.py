@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import json
 import plans
 
 PLANS = plans.PLAN_NAMES
@@ -524,6 +525,48 @@ def _wanted_setups(conn, uid) -> list:
         return []
 
 
+def _wanted_place_and_titles(conn, uid):
+    """The titles, locations and keywords the user wants now, for the search's own
+    relevance gate - or None when the gate is off or the profile cannot be read
+    (keep all, as the search does). Locations default to Tel Aviv, like the search."""
+    try:
+        from ingestion import relevance
+        if not relevance.gate_enabled():
+            return None
+        p = conn.execute("SELECT job_titles, locations, keywords FROM user_profiles WHERE user_id=?",
+                         (uid,)).fetchone()
+        if not p:
+            return None
+        def _l(v):
+            try:
+                out = json.loads(v or "[]")
+                return [x for x in out if isinstance(x, str)] if isinstance(out, list) else []
+            except (TypeError, ValueError):
+                return []
+        return _l(p[0]), (_l(p[1]) or ["Tel Aviv"]), _l(p[2])
+    except Exception as exc:
+        print("[daily-picks] WARNING could not read the titles/locations of user %s, reserve released unchecked: %s"
+              % (uid, exc))
+        return None
+
+
+def _fits_place_and_title_now(row, wanted) -> bool:
+    """A reserve job still passes the search's title + location gate against what the
+    user wants TODAY (2026-12-17, Shay). The gate runs during the search only, so a
+    search that started just before he saved new titles held jobs for his old ones,
+    and the reserve released them as today's picks for four days. A job that no longer
+    fits stays in the reserve and ages out; it is never shown. Any error keeps it."""
+    if wanted is None:
+        return True
+    try:
+        from ingestion import relevance
+        titles, locations, keywords = wanted
+        return relevance.passes(row[2] or "", row[5] or "", titles, locations, keywords)
+    except Exception as exc:
+        print("[daily-picks] WARNING relevance re-check failed, job %s kept: %s" % (row[0], exc))
+        return True
+
+
 def _fits_setup_now(row, wanted) -> bool:
     """Same rule as the search (worksetup.fits), on the setup the user wants today."""
     if not wanted:
@@ -588,7 +631,9 @@ def release(conn, user, now: datetime | None = None, by_user: bool = False) -> l
         (uid, HELD, oldest)).fetchall()
     wanted = _wanted_types(conn, uid)
     setups = _wanted_setups(conn, uid)
-    rows = [r for r in rows if _fits_type_now(r, wanted) and _fits_setup_now(r, setups)]
+    place = _wanted_place_and_titles(conn, uid)
+    rows = [r for r in rows if _fits_type_now(r, wanted) and _fits_setup_now(r, setups)
+            and _fits_place_and_title_now(r, place)]
     picked = [(r[0], r[1]) for r in (rows if room is None else rows[:room])]
     if picked:
         conn.execute("UPDATE jobs SET status='new', released_on=?, release_kind=? WHERE id IN (%s)"
