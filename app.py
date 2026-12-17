@@ -11027,6 +11027,20 @@ if __name__ == "__main__":
                 print(f"[descfill] ERROR backfill failed: {_dbf}")
         threading.Thread(target=_desc_backfill, name="desc-backfill", daemon=True).start()
 
+    # Open web-search jobs stored with the model's location (before 2026-12-17 a
+    # posting that gave no answer kept it: Sensor Tower "Tel Aviv" was Warsaw) get
+    # the posting's own location; outside the user's area they become a system pass.
+    # JH_WEB_RECHECK=0 turns it off.
+    if os.environ.get("JH_WEB_RECHECK", "1") != "0":
+        def _web_recheck():
+            time.sleep(40)
+            try:
+                import webverify, boardsearch
+                webverify.recheck(database.get_db, boardsearch._get)
+            except Exception as _wrc:
+                print(f"[webverify] ERROR recheck failed: {_wrc}")
+        threading.Thread(target=_web_recheck, name="web-recheck", daemon=True).start()
+
     ai_status = "✅ Configured" if GEMINI_KEY else "⚠️  Not set — add to config.json"
 
     gemini_status = "✅ Configured" if GEMINI_KEY else "⚠️  Not set — add GEMINI_API_KEY"
