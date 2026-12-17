@@ -177,7 +177,8 @@ def recheck(get_db, get_json, budget_s: float = 300.0, limit: int = 400) -> dict
             return r, None
         try:
             return r, real_location(r["url"], get_json) or None
-        except Exception:
+        except Exception as exc:
+            print("[webverify] recheck job %s: no answer (%s)" % (r["id"], type(exc).__name__))
             return r, None
 
     with ThreadPoolExecutor(max_workers=workers_for(len(rows))) as ex:
