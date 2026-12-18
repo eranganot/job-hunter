@@ -111,6 +111,8 @@ export type Me = {
   analytics?: { key?: string; host?: string; distinct_id?: string; internal?: boolean };
   name: string;
   email: string;
+  // "google" = signed up with Google: no password of their own until they set one.
+  auth_provider?: string | null;
   // Setup ended and the first search has not finished (app.py /api/me).
   first_search_running?: boolean;
   needs_cv_or_title?: boolean;   // A1: setup ended with no CV and no job title
@@ -326,6 +328,10 @@ export const api = {
   }>("/api/analyze-cv", "POST", {}),
 
   dismissOnboarding: () => request("/api/dismiss-onboarding", "POST", {}),
+
+  // Emails the signed-in user their own reset link (forgot it, or Google sign-up).
+  passwordLink: () =>
+    request<{ success: boolean; error?: string; email?: string }>("/api/password-link", "POST", {}),
 
   changePassword: (current_password: string, new_password: string) =>
     request<{ success: boolean; error?: string; signed_out_other_sessions?: boolean }>(
