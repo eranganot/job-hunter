@@ -4116,7 +4116,7 @@ function PasswordInput({ value, onChange, placeholder, autoComplete }: { value: 
   );
 }
 
-function ChangePassword() {
+function ChangePassword({ google = false }: { google?: boolean }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -4143,6 +4143,34 @@ function ChangePassword() {
     finally { setBusy(false); }
   };
 
+  /* No current password, no dead end (18 Dec 2026): a user who forgot it, or who
+     signed up with Google and never had one, gets their own reset link by email.
+     Before, the only way out was the support form. */
+  const [linkMsg, setLinkMsg] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const sendLink = async () => {
+    setLinkBusy(true); setLinkMsg("");
+    try {
+      const r = await api.passwordLink();
+      setLinkMsg(r?.success ? `\u2713 Sent to ${r.email}. The link works for 1 hour - check spam if it isn't there in a minute.`
+                            : (r?.error || "Could not send the email. Try again in a minute."));
+    } catch (e: any) { setLinkMsg(e?.message || "Could not send the email. Try again in a minute."); }
+    finally { setLinkBusy(false); }
+  };
+  const linkNote = linkMsg && <p className={`text-xs mt-2 ${linkMsg.startsWith("\u2713") ? "text-green-400" : "text-amber-400"}`}>{linkMsg}</p>;
+
+  if (google) return (
+    <div>
+      <h3 className="font-semibold text-white mb-3 flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-gray-400" />Password</h3>
+      <p className="text-sm text-gray-300">You sign in with Google, so you don't need a password.</p>
+      <p className="text-xs text-gray-400 mt-1">Want one too, to sign in with your email? We'll email you a link to set it.</p>
+      <button onClick={sendLink} disabled={linkBusy} className="w-full mt-3 py-2.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-xl text-sm font-medium disabled:opacity-60">
+        {linkBusy ? "Sending\u2026" : "Email me a link to set a password"}
+      </button>
+      {linkNote}
+    </div>
+  );
+
   const input = "w-full px-4 py-3 border border-gray-500 rounded-xl bg-gray-800 text-white text-sm";
   return (
     <div>
@@ -4156,6 +4184,10 @@ function ChangePassword() {
         {busy ? "Changing\u2026" : "Change password"}
       </button>
       {msg && <p className={`text-xs mt-2 ${ok ? "text-green-400" : "text-amber-400"}`}>{msg}</p>}
+      <button onClick={sendLink} disabled={linkBusy} className="mt-3 text-xs text-teal-300 hover:text-teal-200 underline disabled:opacity-60">
+        {linkBusy ? "Sending\u2026" : "Forgot your current password? Email me a reset link"}
+      </button>
+      {linkNote}
     </div>
   );
 }
@@ -4590,7 +4622,7 @@ function SettingsModal({ me, onClose, initialTab }: { me: Me & any; onClose: () 
             </div>
           </div>
           <div className="pt-1 border-t border-gray-700" />
-          <ChangePassword />
+          <ChangePassword google={me?.auth_provider === "google"} />
           <div>
             <h3 className="font-semibold text-white mb-3 flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-gray-400" />Account</h3>
             <p className="text-xs text-gray-400 mb-2">Signed in as {me?.email || me?.name}</p>

@@ -531,7 +531,7 @@ def get_session_user(token: str):
     try:
         row = conn.execute("""
         SELECT u.id, u.name, u.email, u.created_date, u.role, u.plan,
-               u.plan_until, u.plan_after, u.plan_source, u.delete_after,
+               u.plan_until, u.plan_after, u.plan_source, u.delete_after, u.auth_provider,
                p.cv_path, p.cv_analyzed, p.cv_summary,
                p.cv_filename, p.cv_uploaded_date, p.cv_optimizer_date,
                p.job_titles, p.keywords, p.locations, p.job_types, p.work_setups,

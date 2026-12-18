@@ -320,6 +320,7 @@ def test_get_apis_require_login(stack, path):
     # The three /app could not reach until 2026-09-15. They are now callable
     # from the UI, so their gates are worth asserting rather than assuming.
     ("/api/change-password", {"current_password": "x", "new_password": "y"}),
+    ("/api/password-link", {}),
     ("/api/analyze-cv", {}),
     ("/api/test-notification", {"channel": "telegram"}),
 ])
@@ -1212,3 +1213,23 @@ def test_the_register_limiter_is_real_and_still_bites(stack):
             break
     ratelimit.reset_all()
     assert seen_429, "registration is not rate limited at all - that is the real bug"
+
+
+
+def test_signed_in_user_gets_a_reset_link_without_the_current_password(stack, users, monkeypatch):
+    """18 Dec 2026 (Heli, user 237): she signed up with Google, so Settings asked for
+    a "current password" she never had, and the support form was the only way out.
+    Now one tap emails the user their own reset link, and the session says how
+    they sign in so Settings can stop asking Google users for a password."""
+    sent = []
+    monkeypatch.setattr(stack["app"], "send_email", lambda to, subject, body, **_k: sent.append((to, subject, body)))
+    status, _, body = users["a"].post_json("/api/password-link", {})
+    assert status == 200 and json.loads(body)["success"] is True
+    assert sent and sent[0][0] == "alice@example.test" and "/reset-password?token=" in sent[0][2]
+
+    conn = stack["db"].get_db()
+    conn.execute("UPDATE users SET auth_provider='google' WHERE email='alice@example.test'")
+    conn.commit()
+    conn.close()
+    status, _, me = users["a"].get("/api/me")
+    assert status == 200 and json.loads(me)["auth_provider"] == "google"

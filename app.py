@@ -209,6 +209,7 @@ ROUTE_EVENTS = {
     ("POST", "/api/account/delete"): "account_deleted",
     ("POST", "/api/support"): "support_message_sent",
     ("POST", "/api/change-password"): "password_changed",
+    ("POST", "/api/password-link"): "password_link_sent",
     ("POST", "/api/analyze-cv"): "cv_analyzed",
     ("POST", "/api/upload-cv"): "cv_file_uploaded",
     ("POST", "/api/run-search"): "search_requested",
@@ -9461,6 +9462,25 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
 
         # ── Change password ──
+        if path == "/api/password-link":
+            # Signed in but no usable password (signed up with Google) or forgot it:
+            # one tap emails the user their own reset link. Before 18 Dec 2026 the only
+            # way out was the support form (Heli, user 237, Google sign-up: Settings
+            # asked for a "current password" she never had).
+            _w = ratelimit.check_and_record("reset", "em:" + (user.get("email") or "").lower())
+            if _w:
+                self.send_json({"success": False, "error":
+                                "Too many requests. Try again in about %d minute(s)." % max(1, _w // 60)}, 429)
+                return
+            try:
+                _send_reset(user_id, user["email"])
+            except Exception as _pl:
+                print("[auth] password link for user %s not sent: %s" % (user_id, _pl))
+                self.send_json({"success": False, "error": "Could not send the email. Try again in a minute."}, 502)
+                return
+            self.send_json({"success": True, "email": user["email"]})
+            return
+
         if path == "/api/change-password":
             data = self.read_json()
             # The caller's own token is kept so they are not signed out of the
